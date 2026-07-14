@@ -1,3 +1,2 @@
-# 후원 버튼 설정. ko-fi 계정을 만들면 아래 이름을 실제 사용자명으로 교체하세요.
-ko_fi: your_kofi_username
-# github: [your_github_username]   # GitHub Sponsors 사용 시 주석 해제
+# 후원 버튼 설정. repo 상단에 Sponsor 버튼으로 뜬다.
+ko_fi: PalLover
