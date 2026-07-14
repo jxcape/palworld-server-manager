@@ -1,0 +1,10 @@
+# build output
+/dist/
+palmgr
+palserver-manager
+
+# runtime data (server install + saves + steamcmd)
+/palworld-server/
+
+# os cruft
+.DS_Store

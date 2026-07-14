@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Palworld 서버 관리</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap header-inner">
+      <h1>Palworld 서버 관리</h1>
+      <div id="status-pills" class="pills">
+        <span id="pill-install" class="pill">설치 확인 중…</span>
+        <span id="pill-run" class="pill">상태 확인 중…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="card">
+      <h2>1. 서버 설치 / 업데이트</h2>
+      <p class="muted">SteamCMD로 Palworld 전용 서버(app 2394010)를 이 폴더에 내려받는다. 최초 설치는 수 분 걸리고, 이후 같은 버튼이 패치를 받아온다.</p>
+      <div class="row">
+        <button id="btn-install" class="btn">설치 / 업데이트 실행</button>
+        <span id="install-state" class="muted"></span>
+      </div>
+      <pre id="install-log" class="log" hidden></pre>
+    </section>
+
+    <section class="card">
+      <h2>2. 서버 설정</h2>
+      <p class="muted">각 항목은 <code>PalWorldSettings.ini</code>의 실제 키다. 저장하면 문법에 맞는 ini를 새로 써준다. 서버 실행 중 바꾼 값은 재시작 후 적용된다.</p>
+      <form id="settings-form" class="fields"></form>
+      <div class="row">
+        <button id="btn-save" class="btn">설정 저장</button>
+        <span id="save-state" class="muted"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. 실행</h2>
+      <div class="row">
+        <button id="btn-start" class="btn btn-go">서버 시작</button>
+        <button id="btn-stop" class="btn btn-stop">서버 정지</button>
+      </div>
+      <div id="connect" class="connect"></div>
+      <p class="muted">외부 친구가 접속하려면 라우터 포트포워딩(UDP <span id="conn-port">8211</span>) 또는 터널(playit.gg 등)이 필요하다. 같은 공유기 안이면 아래 로컬 주소로 바로 접속된다.</p>
+      <pre id="server-log" class="log" hidden></pre>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p class="muted">
+      호스팅 비용 없이 무료로 운영합니다. 도움이 됐다면
+      <a id="kofi" href="https://ko-fi.com/" target="_blank" rel="noopener">☕ 커피 한 잔 후원</a>으로 응원해 주세요.
+    </p>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
