@@ -30,14 +30,15 @@ function renderStatus(s) {
   $("btn-start").disabled = s.busy || s.running || !s.installed;
   $("btn-stop").disabled = s.busy || !s.running;
   $("btn-world-import").disabled = s.busy || s.running;
+  $("btn-hostfix").disabled = s.busy || s.running;
 
-  const isWorldJob = s.jobName === "world-import";
+  const isWorldJob = s.jobName === "world-import" || s.jobName === "host-fix";
   $("install-spinner").hidden = !s.busy || isWorldJob;
   const st = $("install-state");
   const ws = $("world-state");
   if (s.busy) {
     if (isWorldJob) {
-      ws.textContent = "월드 가져오는 중…";
+      ws.textContent = s.jobName === "host-fix" ? "캐릭터 이어받는 중…" : "월드 가져오는 중…";
       ws.style.color = "";
       st.textContent = "";
     } else {
@@ -219,6 +220,7 @@ async function loadWorlds() {
   try { data = await api("/api/worlds"); }
   catch (e) { console.error(e); return; }
   $("world-active").textContent = data.active || "(기본)";
+  renderHostFix(data.hostFix);
   const list = $("world-list");
   list.innerHTML = "";
   if (!data.worlds || !data.worlds.length) {
@@ -230,6 +232,50 @@ async function loadWorlds() {
   }
   for (const w of data.worlds) list.appendChild(worldRow(w));
 }
+
+function renderHostFix(hf) {
+  const box = $("hostfix");
+  box.hidden = !(hf && hf.needsFix);
+  if (box.hidden) return;
+  const sel = $("hostfix-candidate");
+  sel.innerHTML = "";
+  if (!hf.candidates || !hf.candidates.length) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = "(후보 없음 — 먼저 서버에 접속해 임시 캐릭터를 만드세요)";
+    sel.appendChild(o);
+    return;
+  }
+  for (const c of hf.candidates) {
+    const o = document.createElement("option");
+    o.value = c.id;
+    o.textContent = `${c.id} (${new Date(c.modTime).toLocaleString()}, ${c.sizeKB}KB)`;
+    sel.appendChild(o);
+  }
+}
+
+$("btn-hostfix").onclick = async () => {
+  const ws = $("world-state");
+  const id = $("hostfix-candidate").value;
+  if (!id) {
+    ws.textContent = "이어받을 ID가 없습니다 — 먼저 서버에 접속해 임시 캐릭터를 만드세요.";
+    return;
+  }
+  if (!confirm(`캐릭터 ID ${id}(으)로 호스트 캐릭터를 이어받습니다.\n월드는 자동 백업됩니다. 진행할까요?`)) return;
+  try {
+    await api("/api/worlds/fixhost", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ newGuid: id }),
+    });
+    $("world-log").hidden = false;
+    refreshStatus();
+    pollLogs();
+  } catch (e) {
+    ws.textContent = "오류: " + e.message;
+    ws.style.color = "var(--stop)";
+  }
+};
 
 function worldRow(w) {
   const row = document.createElement("div");

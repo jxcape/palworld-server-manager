@@ -61,7 +61,15 @@
       <div class="row">
         <label class="check"><input type="checkbox" id="world-keep" checked> 월드에 저장된 게임 설정(WorldOption.sav)도 함께 유지</label>
       </div>
-      <p class="muted">유지하면 경험치·난이도 등은 월드 자체 설정이 위 '2. 서버 설정'보다 <b>우선</b>한다. 협동 월드의 <b>호스트 캐릭터</b>는 전용 서버에서 새 캐릭터로 인식되는 게임 자체 제약이 있다(<a href="https://github.com/xNul/palworld-host-save-fix" target="_blank" rel="noopener">host-save-fix</a> 참고). 월드 변경은 서버가 정지된 상태에서만 가능.</p>
+      <p class="muted">유지하면 경험치·난이도 등은 월드 자체 설정이 위 '2. 서버 설정'보다 <b>우선</b>한다. 월드 변경은 서버가 정지된 상태에서만 가능.</p>
+      <div id="hostfix" class="hostfix" hidden>
+        <h3>호스트 캐릭터 이어받기</h3>
+        <p class="muted">협동 월드의 방장 캐릭터는 전용 서버에서 새 ID로 인식되어 "캐릭터를 새로 만드세요"가 뜬다. 순서: ① 서버에 접속해 <b>임시 캐릭터를 하나 만들고</b> 접속 종료 → ② 서버 정지 → ③ 아래에서 방금 생긴 ID를 골라 이어받기. 실행 전에 월드가 자동 백업된다.</p>
+        <div class="row">
+          <select id="hostfix-candidate"></select>
+          <button id="btn-hostfix" class="btn btn-go">이 ID로 이어받기</button>
+        </div>
+      </div>
       <pre id="world-log" class="log" hidden></pre>
     </section>
 

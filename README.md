@@ -10,6 +10,7 @@ localhost에 웹 패널을 직접 띄운다.
 - **자동 업데이트** — 30분마다 새 빌드를 확인하고, **접속자가 없을 때만** 저장→종료→패치→재시작. 실행 중 서버의 접속자 확인에는 게임 REST API가 필요하다(설정에서 `REST API 사용`+`관리자 비밀번호`)
 - **설정** — `PalWorldSettings.ini`의 주요 항목을 폼으로 편집 (경험치·포획률·PvP·인원 등). 문법 맞는 ini를 대신 써준다
 - **월드 불러오기** — 내 PC의 협동/싱글 월드를 자동 탐색해 서버로 가져오거나, 서버의 다른 월드로 전환. 월드 자체 설정(`WorldOption.sav`) 유지 여부 선택 가능
+- **호스트 캐릭터 이어받기** — 협동 월드의 방장 캐릭터를 전용 서버 ID로 자동 재연결(레벨·팰·인벤토리·길드·팰 소유권 유지). 신형(PlM/Oodle) 세이브 포맷 지원, 실행 전 자동 백업
 - **실행** — 서버 시작/정지, 상태·로그 확인, 로컬 접속 주소 표시
 
 ## 다운로드
@@ -20,7 +21,7 @@ localhost에 웹 패널을 직접 띄운다.
 |----|------|
 | Windows | `palserver-manager-windows-amd64.exe` |
 | Linux | `palserver-manager-linux-amd64` |
-| macOS (Apple Silicon) | `palserver-manager-macos-arm64` |
+| macOS (Intel·Apple Silicon은 Rosetta) | `palserver-manager-macos-amd64` |
 
 > macOS는 Steam이 전용 서버 바이너리를 배포하지 않아 설치/실행 기능은 동작하지 않는다(패널 UI만 확인용).
 > 실제 서버 운영은 Windows 또는 Linux에서.
@@ -72,7 +73,8 @@ palserver-manager -addr 127.0.0.1:8080 -dir palworld-server -open=true
 go build -o palserver-manager .
 ```
 
-Go 1.23+ 필요. 외부 의존성 없음(표준 라이브러리만).
+Go 1.23+ 와 C 컴파일러(gcc/clang — Windows는 mingw-w64)가 필요하다. 세이브 파일의
+Oodle(PlM) 압축 해제에 cgo로 [ooz](https://github.com/oriath-net/gooz)를 내장하기 때문.
 
 ## 후원
 
@@ -82,4 +84,5 @@ Go 1.23+ 필요. 외부 의존성 없음(표준 라이브러리만).
 
 ## 라이선스
 
-MIT
+GPL-3.0. 세이브 파일의 Oodle 압축 해제를 위해 GPL-3.0인 [ooz](https://github.com/oriath-net/gooz)
+디컴프레서를 내장하면서 v0.4.0부터 MIT에서 전환했다.

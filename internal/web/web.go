@@ -8,14 +8,17 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"palserver-manager/internal/config"
+	"palserver-manager/internal/sav"
 	"palserver-manager/internal/server"
 	"palserver-manager/internal/steam"
 	"palserver-manager/internal/world"
@@ -75,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/autoupdate/check", s.handleAutoUpdateCheck)
 	mux.HandleFunc("/api/worlds", s.handleWorlds)
 	mux.HandleFunc("/api/worlds/import", s.handleWorldImport)
+	mux.HandleFunc("/api/worlds/fixhost", s.handleWorldFixHost)
 
 	sub, _ := fs.Sub(staticFS, "static")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
@@ -225,7 +229,7 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	var installLog, worldLog string
 	if s.job != nil {
-		if s.job.Name == "world-import" {
+		if s.job.Name == "world-import" || s.job.Name == "host-fix" {
 			worldLog = s.job.log.String()
 		} else {
 			installLog = s.job.log.String()
@@ -284,16 +288,74 @@ func (s *Server) handleAutoUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 }
 
-// handleWorlds lists worlds on the server and co-op saves found on this PC.
+// handleWorlds lists worlds on the server and co-op saves found on this PC,
+// plus whether the active world needs the co-op host character rebound.
 func (s *Server) handleWorlds(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active": world.ActiveWorld(s.steam.GameDir()),
-		"worlds": world.Discover(s.steam.GameDir()),
+		"active":  world.ActiveWorld(s.steam.GameDir()),
+		"worlds":  world.Discover(s.steam.GameDir()),
+		"hostFix": world.HostFixCandidates(s.steam.GameDir()),
 	})
+}
+
+// handleWorldFixHost rebinds the co-op host character of the active world to
+// the given player id (created by joining the server once). The world is
+// backed up first; runs as a background job.
+func (s *Server) handleWorldFixHost(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		NewGuid string `json:"newGuid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.NewGuid == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("이어받을 새 캐릭터 ID가 필요합니다"))
+		return
+	}
+	info := world.HostFixCandidates(s.steam.GameDir())
+	if !info.NeedsFix {
+		writeErr(w, http.StatusBadRequest, errors.New("활성 월드에 협동 호스트 캐릭터(0000...0001)가 없습니다"))
+		return
+	}
+
+	s.mu.Lock()
+	if s.proc != nil && s.proc.Running() {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, errors.New("서버 실행 중에는 캐릭터를 이어받을 수 없습니다 — 먼저 정지해 주세요"))
+		return
+	}
+	if s.job != nil && s.job.Running {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, errors.New("a task is already running"))
+		return
+	}
+	j := &job{Name: "host-fix", Running: true, log: &safeBuf{}}
+	s.job = j
+	s.mu.Unlock()
+
+	go func() {
+		log := io.MultiWriter(j.log, os.Stdout)
+		err := func() error {
+			backup, err := world.BackupWorld(info.WorldDir, filepath.Join(s.installDir, "backups"))
+			if err != nil {
+				return fmt.Errorf("백업 실패로 중단: %w", err)
+			}
+			fmt.Fprintf(log, "월드 백업 완료: %s\n", backup)
+			return sav.FixHostSave(info.WorldDir, sav.CoopHostID, body.NewGuid, log)
+		}()
+		s.mu.Lock()
+		j.Running = false
+		if err != nil {
+			j.Err = err.Error()
+		}
+		s.mu.Unlock()
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 }
 
 // handleWorldImport makes the given world folder the server's active world

@@ -197,6 +197,25 @@ code {
 .badge.server { color: #d8d2c0; border-color: #6e6136; background: #2e2916; }
 .badge.active { color: #cdeede; border-color: #2f6b4c; background: #16311f; }
 
+.hostfix {
+  margin-top: 14px;
+  border: 1px solid #2f6b4c;
+  background: #14211a;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.hostfix h3 { margin: 0 0 4px; font-size: 14.5px; font-weight: 620; }
+.hostfix select {
+  background: #0f1116;
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 7px 9px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  min-width: 260px;
+}
+
 .log {
   margin-top: 14px;
   background: #0c0e12;

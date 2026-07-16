@@ -135,6 +135,79 @@ func Discover(gameDir string) []World {
 	return out
 }
 
+// PlayerFile describes one Players/*.sav entry of the active world.
+type PlayerFile struct {
+	ID      string    `json:"id"`
+	ModTime time.Time `json:"modTime"`
+	SizeKB  int64     `json:"sizeKB"`
+}
+
+// coopHostFile is the co-op host's fixed player id as a filename.
+const coopHostFile = "00000000000000000000000000000001.sav"
+
+// HostFixInfo reports whether the active world still contains an unbound
+// co-op host character, and which other player ids could take it over.
+type HostFixInfo struct {
+	NeedsFix   bool         `json:"needsFix"`
+	WorldDir   string       `json:"-"`
+	Candidates []PlayerFile `json:"candidates"`
+}
+
+// HostFixCandidates inspects the active world for the co-op host situation.
+func HostFixCandidates(gameDir string) HostFixInfo {
+	info := HostFixInfo{}
+	active := ActiveWorld(gameDir)
+	if active == "" {
+		return info
+	}
+	worldDir := filepath.Join(ServerWorldsDir(gameDir), active)
+	playersDir := filepath.Join(worldDir, "Players")
+	if _, err := os.Stat(filepath.Join(playersDir, coopHostFile)); err != nil {
+		return info
+	}
+	info.NeedsFix = true
+	info.WorldDir = worldDir
+	entries, err := os.ReadDir(playersDir)
+	if err != nil {
+		return info
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || name == coopHostFile ||
+			!strings.HasSuffix(name, ".sav") || strings.HasSuffix(name, "_dps.sav") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		info.Candidates = append(info.Candidates, PlayerFile{
+			ID:      strings.TrimSuffix(name, ".sav"),
+			ModTime: fi.ModTime(),
+			SizeKB:  fi.Size() / 1024,
+		})
+	}
+	sort.Slice(info.Candidates, func(i, j int) bool {
+		return info.Candidates[i].ModTime.After(info.Candidates[j].ModTime)
+	})
+	return info
+}
+
+// BackupWorld copies the active world folder into <installBase>/backups,
+// returning the backup path.
+func BackupWorld(worldDir, backupRoot string) (string, error) {
+	stamp := time.Now().Format("2006-01-02-150405")
+	dest := filepath.Join(backupRoot, filepath.Base(worldDir)+"-hostfix-"+stamp)
+	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
+		return "", err
+	}
+	if err := copyTree(worldDir, dest, io.Discard); err != nil {
+		os.RemoveAll(dest)
+		return "", err
+	}
+	return dest, nil
+}
+
 // ActiveWorld reads DedicatedServerName from GameUserSettings.ini, or "".
 func ActiveWorld(gameDir string) string {
 	b, err := os.ReadFile(config.LocalSettingsPath(gameDir))

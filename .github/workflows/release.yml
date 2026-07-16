@@ -7,9 +7,23 @@ on:
 permissions:
   contents: write
 
+# cgo (the embedded ooz Oodle decompressor) rules out cross-compiling from a
+# single runner, so each OS builds natively and uploads to the same release.
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            asset: palserver-manager-windows-amd64.exe
+          - os: ubuntu-latest
+            asset: palserver-manager-linux-amd64
+          # ooz's decompressor uses x86 SSE intrinsics, so macOS builds on the
+          # Intel runner; Apple Silicon runs the binary via Rosetta. The mac
+          # build is UI-only anyway (Steam ships no mac server).
+          - os: macos-13
+            asset: palserver-manager-macos-amd64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -17,24 +31,32 @@ jobs:
           go-version: "1.23"
 
       # No -ldflags "-s -w": stripped Go binaries trip antivirus heuristics
-      # (AhnLab V3 flagged releases as Trojan/Win.Evo-gen). Keeping symbols and
-      # embedding a Windows VERSIONINFO resource makes the exe look like the
-      # legitimate software it is, at the cost of a few MB.
+      # (AhnLab V3 flagged releases as Trojan/Win.Evo-gen). The Windows
+      # VERSIONINFO resource exists for the same reason.
       - name: Embed Windows version resource
+        if: runner.os == 'Windows'
+        shell: bash
         run: |
           go install github.com/tc-hib/go-winres@latest
           VERSION="${GITHUB_REF_NAME#v}"
           go-winres make --in winres/winres.json --product-version "$VERSION" --file-version "$VERSION"
 
-      - name: Build binaries
+      - name: Test
+        shell: bash
+        run: go test ./...
+        env:
+          CGO_ENABLED: "1"
+
+      - name: Build
+        shell: bash
         run: |
           mkdir -p dist
-          GOOS=windows GOARCH=amd64 go build -trimpath -o dist/palserver-manager-windows-amd64.exe .
-          GOOS=linux   GOARCH=amd64 go build -trimpath -o dist/palserver-manager-linux-amd64 .
-          GOOS=darwin  GOARCH=arm64 go build -trimpath -o dist/palserver-manager-macos-arm64 .
+          go build -trimpath -o "dist/${{ matrix.asset }}" .
+        env:
+          CGO_ENABLED: "1"
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true
+          generate_release_notes: false
