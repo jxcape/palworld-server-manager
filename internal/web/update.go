@@ -36,6 +36,10 @@ type updState struct {
 
 type panelConfig struct {
 	AutoUpdate bool `json:"autoUpdate"`
+	// ImportedPlayers records, per world id, the player files that came with
+	// the world when it was imported — the co-op friends. The host-fix UI
+	// must never offer those as rebind targets.
+	ImportedPlayers map[string][]string `json:"importedPlayers,omitempty"`
 }
 
 func (s *Server) panelConfigPath() string { return filepath.Join(s.installDir, "panel.json") }
@@ -48,12 +52,16 @@ func (s *Server) loadPanelConfig() {
 	var cfg panelConfig
 	if json.Unmarshal(b, &cfg) == nil {
 		s.upd.Enabled = cfg.AutoUpdate
+		s.importedPlayers = cfg.ImportedPlayers
+	}
+	if s.importedPlayers == nil {
+		s.importedPlayers = map[string][]string{}
 	}
 }
 
 func (s *Server) savePanelConfig() {
 	s.mu.Lock()
-	cfg := panelConfig{AutoUpdate: s.upd.Enabled}
+	cfg := panelConfig{AutoUpdate: s.upd.Enabled, ImportedPlayers: s.importedPlayers}
 	s.mu.Unlock()
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	_ = os.WriteFile(s.panelConfigPath(), b, 0o644)

@@ -87,6 +87,7 @@ func (p *Process) Start() error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", p.binary, err)
 	}
+	attachToJob(cmd.Process) // die with the panel — no zombie servers
 	p.cmd = cmd
 	p.done = make(chan struct{})
 	done := p.done

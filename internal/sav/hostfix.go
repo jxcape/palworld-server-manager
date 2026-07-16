@@ -117,6 +117,9 @@ func FixHostSave(worldDir, oldHex, newHex string, log io.Writer) error {
 	for _, p := range levelPatches {
 		p.apply(level.Data)
 	}
+	if err := clearAtomicSaveState(worldDir, log); err != nil {
+		return err
+	}
 	if err := os.WriteFile(levelPath, level.WritePlZ(), 0o644); err != nil {
 		return err
 	}
@@ -130,6 +133,42 @@ func FixHostSave(worldDir, oldHex, newHex string, log io.Writer) error {
 	}
 	swapDPSFiles(playersDir, oldG, newG, swap, log)
 	fmt.Fprintf(log, "완료: %s -> %s\n", oldG.Hex(), newG.Hex())
+	return nil
+}
+
+// clearAtomicSaveState removes Palworld 1.0's transactional save leftovers
+// from a world before we modify it. The server keeps the previous save in
+// world_save_bak plus a staged copy in world_save_temp, coordinated by a
+// manifest — and on boot it silently rolls the world back from world_save_bak
+// when that state disagrees with the save files, which would wipe our edits
+// (verified empirically 2026-07-17; no community tool documents this). The
+// caller's backup has already preserved copies of everything removed here.
+func clearAtomicSaveState(worldDir string, log io.Writer) error {
+	removed := []string{}
+	for _, dir := range []string{"world_save_bak", "world_save_temp"} {
+		path := filepath.Join(worldDir, dir)
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return fmt.Errorf("%s 제거 실패 — 서버가 부팅 시 수정을 되돌릴 수 있어 중단합니다: %w", dir, err)
+		}
+		removed = append(removed, dir)
+	}
+	manifest := filepath.Join(worldDir, ".atomic_save_update_manifest_world.json")
+	if err := os.Remove(manifest); err == nil {
+		removed = append(removed, filepath.Base(manifest))
+	}
+	tmps, _ := filepath.Glob(filepath.Join(worldDir, "*.new_tmp"))
+	playerTmps, _ := filepath.Glob(filepath.Join(worldDir, "Players", "*.new_tmp"))
+	for _, t := range append(tmps, playerTmps...) {
+		if err := os.Remove(t); err == nil {
+			removed = append(removed, filepath.Base(t))
+		}
+	}
+	if len(removed) > 0 {
+		fmt.Fprintf(log, "이전 저장 트랜잭션 상태 정리(부팅 롤백 방지): %v\n", removed)
+	}
 	return nil
 }
 

@@ -135,11 +135,33 @@ func Discover(gameDir string) []World {
 	return out
 }
 
-// PlayerFile describes one Players/*.sav entry of the active world.
+// PlayerFile describes one Players/*.sav entry of the active world. Name and
+// Level are filled in by the caller from the world's character map.
 type PlayerFile struct {
 	ID      string    `json:"id"`
 	ModTime time.Time `json:"modTime"`
 	SizeKB  int64     `json:"sizeKB"`
+	Name    string    `json:"name"`
+	Level   int       `json:"level"`
+}
+
+// PlayerFileIDs lists the player ids present in a server world's Players
+// folder (excluding the co-op host slot and DPS sidecars).
+func PlayerFileIDs(gameDir, worldID string) []string {
+	entries, err := os.ReadDir(filepath.Join(ServerWorldsDir(gameDir), worldID, "Players"))
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || name == coopHostFile ||
+			!strings.HasSuffix(name, ".sav") || strings.HasSuffix(name, "_dps.sav") {
+			continue
+		}
+		ids = append(ids, strings.TrimSuffix(name, ".sav"))
+	}
+	return ids
 }
 
 // coopHostFile is the co-op host's fixed player id as a filename.
@@ -154,7 +176,12 @@ type HostFixInfo struct {
 }
 
 // HostFixCandidates inspects the active world for the co-op host situation.
-func HostFixCandidates(gameDir string) HostFixInfo {
+// excludeIDs are player ids that came with the world at import time — the
+// host's co-op friends. Their files must never be offered as a rebind target:
+// only a file created by joining this server (a fresh, account-derived id)
+// is valid, and offering friends' files invites swapping the host onto a
+// friend's account.
+func HostFixCandidates(gameDir string, excludeIDs []string) HostFixInfo {
 	info := HostFixInfo{}
 	active := ActiveWorld(gameDir)
 	if active == "" {
@@ -167,6 +194,10 @@ func HostFixCandidates(gameDir string) HostFixInfo {
 	}
 	info.NeedsFix = true
 	info.WorldDir = worldDir
+	excluded := make(map[string]bool, len(excludeIDs))
+	for _, id := range excludeIDs {
+		excluded[strings.ToUpper(id)] = true
+	}
 	entries, err := os.ReadDir(playersDir)
 	if err != nil {
 		return info
@@ -175,6 +206,9 @@ func HostFixCandidates(gameDir string) HostFixInfo {
 		name := e.Name()
 		if e.IsDir() || name == coopHostFile ||
 			!strings.HasSuffix(name, ".sav") || strings.HasSuffix(name, "_dps.sav") {
+			continue
+		}
+		if excluded[strings.ToUpper(strings.TrimSuffix(name, ".sav"))] {
 			continue
 		}
 		fi, err := e.Info()

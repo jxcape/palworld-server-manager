@@ -249,7 +249,8 @@ function renderHostFix(hf) {
   for (const c of hf.candidates) {
     const o = document.createElement("option");
     o.value = c.id;
-    o.textContent = `${c.id} (${new Date(c.modTime).toLocaleString()}, ${c.sizeKB}KB)`;
+    const who = c.name ? `${c.name} (Lv.${c.level})` : "(이름 미확인)";
+    o.textContent = `${who} — ${c.id.slice(0, 8)}… · ${new Date(c.modTime).toLocaleString()}`;
     sel.appendChild(o);
   }
 }

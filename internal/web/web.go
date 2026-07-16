@@ -37,10 +37,11 @@ type Server struct {
 	steam      *steam.Manager
 	settings   *config.Settings
 
-	mu   sync.Mutex
-	proc *server.Process
-	job  *job
-	upd  updState
+	mu              sync.Mutex
+	proc            *server.Process
+	job             *job
+	upd             updState
+	importedPlayers map[string][]string // world id -> co-op player files at import time
 }
 
 type job struct {
@@ -295,10 +296,32 @@ func (s *Server) handleWorlds(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	gameDir := s.steam.GameDir()
+	active := world.ActiveWorld(gameDir)
+	s.mu.Lock()
+	exclude := append([]string(nil), s.importedPlayers[active]...)
+	s.mu.Unlock()
+
+	hf := world.HostFixCandidates(gameDir, exclude)
+	if hf.NeedsFix && len(hf.Candidates) > 0 {
+		// Show who each candidate id belongs to instead of a bare GUID.
+		if players, err := sav.ListPlayers(filepath.Join(hf.WorldDir, "Level.sav")); err == nil {
+			byUID := make(map[string]sav.PlayerInfo, len(players))
+			for _, p := range players {
+				byUID[p.UID] = p
+			}
+			for i := range hf.Candidates {
+				if p, ok := byUID[hf.Candidates[i].ID]; ok {
+					hf.Candidates[i].Name = p.Name
+					hf.Candidates[i].Level = p.Level
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active":  world.ActiveWorld(s.steam.GameDir()),
-		"worlds":  world.Discover(s.steam.GameDir()),
-		"hostFix": world.HostFixCandidates(s.steam.GameDir()),
+		"active":  active,
+		"worlds":  world.Discover(gameDir),
+		"hostFix": hf,
 	})
 }
 
@@ -317,7 +340,7 @@ func (s *Server) handleWorldFixHost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("이어받을 새 캐릭터 ID가 필요합니다"))
 		return
 	}
-	info := world.HostFixCandidates(s.steam.GameDir())
+	info := world.HostFixCandidates(s.steam.GameDir(), nil)
 	if !info.NeedsFix {
 		writeErr(w, http.StatusBadRequest, errors.New("활성 월드에 협동 호스트 캐릭터(0000...0001)가 없습니다"))
 		return
@@ -390,7 +413,19 @@ func (s *Server) handleWorldImport(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	go func() {
-		_, err := world.Import(body.Path, s.steam.GameDir(), body.KeepWorldOption, io.MultiWriter(j.log, os.Stdout))
+		id, err := world.Import(body.Path, s.steam.GameDir(), body.KeepWorldOption, io.MultiWriter(j.log, os.Stdout))
+		if err == nil {
+			// Remember which player files came with the world: they are the
+			// co-op members and must never be offered as host-fix targets.
+			ids := world.PlayerFileIDs(s.steam.GameDir(), id)
+			s.mu.Lock()
+			if s.importedPlayers == nil {
+				s.importedPlayers = map[string][]string{}
+			}
+			s.importedPlayers[id] = ids
+			s.mu.Unlock()
+			s.savePanelConfig()
+		}
 		s.mu.Lock()
 		j.Running = false
 		if err != nil {
