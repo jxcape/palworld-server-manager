@@ -10,6 +10,9 @@ palserver-manager-linux*
 # tool session caches
 .gjc/
 
+# local working notes
+/docs/
+
 # runtime data (server install + saves + steamcmd)
 /palworld-server/
 
