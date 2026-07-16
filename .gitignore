@@ -2,6 +2,12 @@
 /dist/
 palmgr
 palserver-manager
+palserver-manager.exe
+palserver-manager-linux*
+.gotmp/
+
+# tool session caches
+.gjc/
 
 # runtime data (server install + saves + steamcmd)
 /palworld-server/
