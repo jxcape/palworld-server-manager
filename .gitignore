@@ -5,6 +5,7 @@ palserver-manager
 palserver-manager.exe
 palserver-manager-linux*
 .gotmp/
+*.syso
 
 # tool session caches
 .gjc/

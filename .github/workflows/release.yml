@@ -16,12 +16,22 @@ jobs:
         with:
           go-version: "1.23"
 
+      # No -ldflags "-s -w": stripped Go binaries trip antivirus heuristics
+      # (AhnLab V3 flagged releases as Trojan/Win.Evo-gen). Keeping symbols and
+      # embedding a Windows VERSIONINFO resource makes the exe look like the
+      # legitimate software it is, at the cost of a few MB.
+      - name: Embed Windows version resource
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          VERSION="${GITHUB_REF_NAME#v}"
+          go-winres make --in winres/winres.json --product-version "$VERSION" --file-version "$VERSION"
+
       - name: Build binaries
         run: |
           mkdir -p dist
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/palserver-manager-windows-amd64.exe .
-          GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/palserver-manager-linux-amd64 .
-          GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/palserver-manager-macos-arm64 .
+          GOOS=windows GOARCH=amd64 go build -trimpath -o dist/palserver-manager-windows-amd64.exe .
+          GOOS=linux   GOARCH=amd64 go build -trimpath -o dist/palserver-manager-linux-amd64 .
+          GOOS=darwin  GOARCH=arm64 go build -trimpath -o dist/palserver-manager-macos-arm64 .
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
