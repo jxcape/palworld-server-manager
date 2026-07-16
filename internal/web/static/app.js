@@ -31,6 +31,7 @@ function renderStatus(s) {
   $("btn-stop").disabled = s.busy || !s.running;
   $("btn-world-import").disabled = s.busy || s.running;
   $("btn-hostfix").disabled = s.busy || s.running;
+  $("btn-hostfix-steam").disabled = s.busy || s.running;
 
   const isWorldJob = s.jobName === "world-import" || s.jobName === "host-fix";
   $("install-spinner").hidden = !s.busy || isWorldJob;
@@ -220,7 +221,7 @@ async function loadWorlds() {
   try { data = await api("/api/worlds"); }
   catch (e) { console.error(e); return; }
   $("world-active").textContent = data.active || "(기본)";
-  renderHostFix(data.hostFix);
+  renderHostFix(data.hostFix, data.hostFixSuggested);
   const list = $("world-list");
   list.innerHTML = "";
   if (!data.worlds || !data.worlds.length) {
@@ -233,27 +234,55 @@ async function loadWorlds() {
   for (const w of data.worlds) list.appendChild(worldRow(w));
 }
 
-function renderHostFix(hf) {
+function renderHostFix(hf, suggested) {
   const box = $("hostfix");
   box.hidden = !(hf && hf.needsFix);
   if (box.hidden) return;
   const sel = $("hostfix-candidate");
   sel.innerHTML = "";
-  if (!hf.candidates || !hf.candidates.length) {
+  if (suggested && suggested.uid) {
     const o = document.createElement("option");
-    o.value = "";
-    o.textContent = "(후보 없음 — 먼저 서버에 접속해 임시 캐릭터를 만드세요)";
+    o.value = suggested.uid;
+    o.textContent = `⚡ 내 Steam 계정 자동 감지 (${suggested.steamID} → ${suggested.uid.slice(0, 8)}…) — 접속·임시 캐릭터 불필요`;
     sel.appendChild(o);
-    return;
   }
-  for (const c of hf.candidates) {
+  for (const c of hf.candidates || []) {
     const o = document.createElement("option");
     o.value = c.id;
     const who = c.name ? `${c.name} (Lv.${c.level})` : "(이름 미확인)";
     o.textContent = `${who} — ${c.id.slice(0, 8)}… · ${new Date(c.modTime).toLocaleString()}`;
     sel.appendChild(o);
   }
+  if (!sel.options.length) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = "(후보 없음 — 아래에 SteamID64를 직접 입력하세요)";
+    sel.appendChild(o);
+  }
 }
+
+$("btn-hostfix-steam").onclick = async () => {
+  const ws = $("world-state");
+  const sid = $("hostfix-steamid").value.trim();
+  if (!sid) {
+    ws.textContent = "SteamID64를 입력하세요 (steamcommunity.com 프로필 주소의 17자리 숫자).";
+    return;
+  }
+  if (!confirm(`SteamID ${sid}의 계정으로 호스트 캐릭터를 이어받습니다.\n월드는 자동 백업됩니다. 진행할까요?`)) return;
+  try {
+    await api("/api/worlds/fixhost", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ steamID: sid }),
+    });
+    $("world-log").hidden = false;
+    refreshStatus();
+    pollLogs();
+  } catch (e) {
+    ws.textContent = "오류: " + e.message;
+    ws.style.color = "var(--stop)";
+  }
+};
 
 $("btn-hostfix").onclick = async () => {
   const ws = $("world-state");

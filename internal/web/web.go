@@ -42,6 +42,7 @@ type Server struct {
 	job             *job
 	upd             updState
 	importedPlayers map[string][]string // world id -> co-op player files at import time
+	hostSteamID     map[string]string   // world id -> host SteamID64 from the import source path
 }
 
 type job struct {
@@ -300,7 +301,17 @@ func (s *Server) handleWorlds(w http.ResponseWriter, r *http.Request) {
 	active := world.ActiveWorld(gameDir)
 	s.mu.Lock()
 	exclude := append([]string(nil), s.importedPlayers[active]...)
+	steamID := s.hostSteamID[active]
 	s.mu.Unlock()
+
+	// When the host's Steam account is known, compute their server id
+	// directly — the fix can then run without a throwaway character.
+	var suggested map[string]any
+	if steamID != "" {
+		if g, err := sav.SteamIDToUID(steamID); err == nil {
+			suggested = map[string]any{"steamID": steamID, "uid": g.Hex()}
+		}
+	}
 
 	hf := world.HostFixCandidates(gameDir, exclude)
 	if hf.NeedsFix && len(hf.Candidates) > 0 {
@@ -319,9 +330,10 @@ func (s *Server) handleWorlds(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active":  active,
-		"worlds":  world.Discover(gameDir),
-		"hostFix": hf,
+		"active":           active,
+		"worlds":           world.Discover(gameDir),
+		"hostFix":          hf,
+		"hostFixSuggested": suggested,
 	})
 }
 
@@ -335,10 +347,19 @@ func (s *Server) handleWorldFixHost(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		NewGuid string `json:"newGuid"`
+		SteamID string `json:"steamID"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.NewGuid == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("이어받을 새 캐릭터 ID가 필요합니다"))
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (body.NewGuid == "" && body.SteamID == "") {
+		writeErr(w, http.StatusBadRequest, errors.New("이어받을 새 캐릭터 ID 또는 SteamID64가 필요합니다"))
 		return
+	}
+	if body.NewGuid == "" {
+		g, err := sav.SteamIDToUID(body.SteamID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		body.NewGuid = g.Hex()
 	}
 	info := world.HostFixCandidates(s.steam.GameDir(), nil)
 	if !info.NeedsFix {
@@ -415,14 +436,22 @@ func (s *Server) handleWorldImport(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		id, err := world.Import(body.Path, s.steam.GameDir(), body.KeepWorldOption, io.MultiWriter(j.log, os.Stdout))
 		if err == nil {
-			// Remember which player files came with the world: they are the
-			// co-op members and must never be offered as host-fix targets.
+			// Remember which player files came with the world (co-op members,
+			// never valid host-fix targets) and the host's Steam account from
+			// the source path (lets the fix skip the throwaway-character step).
 			ids := world.PlayerFileIDs(s.steam.GameDir(), id)
+			steamID := world.SteamIDFromPath(body.Path)
 			s.mu.Lock()
 			if s.importedPlayers == nil {
 				s.importedPlayers = map[string][]string{}
 			}
+			if s.hostSteamID == nil {
+				s.hostSteamID = map[string]string{}
+			}
 			s.importedPlayers[id] = ids
+			if steamID != "" {
+				s.hostSteamID[id] = steamID
+			}
 			s.mu.Unlock()
 			s.savePanelConfig()
 		}

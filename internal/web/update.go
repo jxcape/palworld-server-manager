@@ -40,6 +40,11 @@ type panelConfig struct {
 	// the world when it was imported — the co-op friends. The host-fix UI
 	// must never offer those as rebind targets.
 	ImportedPlayers map[string][]string `json:"importedPlayers,omitempty"`
+	// HostSteamID records, per world id, the SteamID64 parsed from the co-op
+	// save's folder path at import time (co-op saves live under the host's
+	// own account folder). It lets the panel compute the host's server id
+	// directly, skipping the join-once-with-a-throwaway-character step.
+	HostSteamID map[string]string `json:"hostSteamID,omitempty"`
 }
 
 func (s *Server) panelConfigPath() string { return filepath.Join(s.installDir, "panel.json") }
@@ -53,15 +58,19 @@ func (s *Server) loadPanelConfig() {
 	if json.Unmarshal(b, &cfg) == nil {
 		s.upd.Enabled = cfg.AutoUpdate
 		s.importedPlayers = cfg.ImportedPlayers
+		s.hostSteamID = cfg.HostSteamID
 	}
 	if s.importedPlayers == nil {
 		s.importedPlayers = map[string][]string{}
+	}
+	if s.hostSteamID == nil {
+		s.hostSteamID = map[string]string{}
 	}
 }
 
 func (s *Server) savePanelConfig() {
 	s.mu.Lock()
-	cfg := panelConfig{AutoUpdate: s.upd.Enabled, ImportedPlayers: s.importedPlayers}
+	cfg := panelConfig{AutoUpdate: s.upd.Enabled, ImportedPlayers: s.importedPlayers, HostSteamID: s.hostSteamID}
 	s.mu.Unlock()
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	_ = os.WriteFile(s.panelConfigPath(), b, 0o644)

@@ -30,6 +30,22 @@ func TestGUIDRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSteamIDToUID(t *testing.T) {
+	// Real account/world pair this project was validated against.
+	g, err := SteamIDToUID("76561198171082033")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := g.Hex(); got != "EBEBBA38000000000000000000000000" {
+		t.Errorf("SteamIDToUID = %s, want EBEBBA38000000000000000000000000", got)
+	}
+	for _, bad := range []string{"", "12345", "7656119817108203a", "86561198171082033"} {
+		if _, err := SteamIDToUID(bad); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+}
+
 func TestPlZRoundTrip(t *testing.T) {
 	payload := bytes.Repeat([]byte("GVAS fake payload "), 100)
 	for _, saveType := range []byte{0x31, 0x32} {

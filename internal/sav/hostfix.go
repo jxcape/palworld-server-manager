@@ -68,10 +68,6 @@ func FixHostSave(worldDir, oldHex, newHex string, log io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("이전할 캐릭터 파일이 없습니다: %w", err)
 	}
-	newRaw, err := os.ReadFile(newPath)
-	if err != nil {
-		return fmt.Errorf("새 ID의 캐릭터 파일(%s)이 없습니다 — 먼저 서버에 접속해 임시 캐릭터를 만들어야 합니다: %w", newG.Hex()+".sav", err)
-	}
 	levelRaw, err := os.ReadFile(levelPath)
 	if err != nil {
 		return err
@@ -80,10 +76,6 @@ func FixHostSave(worldDir, oldHex, newHex string, log io.Writer) error {
 	oldSav, err := Read(oldRaw)
 	if err != nil {
 		return fmt.Errorf("%s: %w", oldPath, err)
-	}
-	newSav, err := Read(newRaw)
-	if err != nil {
-		return fmt.Errorf("%s: %w", newPath, err)
 	}
 	level, err := Read(levelRaw)
 	if err != nil {
@@ -94,11 +86,25 @@ func FixHostSave(worldDir, oldHex, newHex string, log io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("기존 캐릭터 파일 분석 실패: %w", err)
 	}
-	newPatches, newInst, err := planPlayerPatches(newSav.Data, newG, oldG)
-	if err != nil {
-		return fmt.Errorf("새 캐릭터 파일 분석 실패: %w", err)
+
+	// A throwaway character under the new id is optional: with the id
+	// computed from the Steam account there is nothing to park, so its
+	// patches and instance simply don't exist (zero instance matches
+	// nothing during the level scan).
+	var newSav *File
+	var newPatches []patch
+	var newInst GUID
+	if newRaw, err := os.ReadFile(newPath); err == nil {
+		if newSav, err = Read(newRaw); err != nil {
+			return fmt.Errorf("%s: %w", newPath, err)
+		}
+		if newPatches, newInst, err = planPlayerPatches(newSav.Data, newG, oldG); err != nil {
+			return fmt.Errorf("새 캐릭터 파일 분석 실패: %w", err)
+		}
+		fmt.Fprintf(log, "캐릭터 인스턴스: 기존 %s / 임시 %s\n", oldInst.Hex(), newInst.Hex())
+	} else {
+		fmt.Fprintf(log, "캐릭터 인스턴스: 기존 %s (임시 캐릭터 없이 진행)\n", oldInst.Hex())
 	}
-	fmt.Fprintf(log, "캐릭터 인스턴스: 기존 %s / 임시 %s\n", oldInst.Hex(), newInst.Hex())
 
 	levelPatches, stats, err := planLevelPatches(level.Data, swap, oldInst, newInst)
 	if err != nil {
@@ -111,8 +117,10 @@ func FixHostSave(worldDir, oldHex, newHex string, log io.Writer) error {
 	for _, p := range oldPatches {
 		p.apply(oldSav.Data)
 	}
-	for _, p := range newPatches {
-		p.apply(newSav.Data)
+	if newSav != nil {
+		for _, p := range newPatches {
+			p.apply(newSav.Data)
+		}
 	}
 	for _, p := range levelPatches {
 		p.apply(level.Data)
@@ -371,7 +379,7 @@ func scanCharacterMap(w *walker, swap swapper, oldInst, newInst GUID) ([]patch, 
 		if bytes.Equal(inst, oldInst[:]) {
 			patches = append(patches, patch{uidOff, swap.b})
 			foundOld = true
-		} else if bytes.Equal(inst, newInst[:]) {
+		} else if newInst != (GUID{}) && bytes.Equal(inst, newInst[:]) {
 			patches = append(patches, patch{uidOff, swap.a})
 		}
 	}
@@ -455,7 +463,7 @@ func planGuildRawPatches(data []byte, start, length int, swap swapper, oldInst, 
 		inst := w.data[instOff : instOff+16]
 		if bytes.Equal(inst, oldInst[:]) {
 			patches = append(patches, patch{guidOff, swap.b})
-		} else if bytes.Equal(inst, newInst[:]) {
+		} else if newInst != (GUID{}) && bytes.Equal(inst, newInst[:]) {
 			patches = append(patches, patch{guidOff, swap.a})
 		}
 	}

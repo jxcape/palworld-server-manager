@@ -145,6 +145,23 @@ type PlayerFile struct {
 	Level   int       `json:"level"`
 }
 
+// SteamIDFromPath extracts the host's SteamID64 from a co-op world path:
+// the game stores co-op saves under %LOCALAPPDATA%\Pal\Saved\SaveGames\
+// <steamid64>\<worldid>, so the world folder's parent names the account.
+// Returns "" when the path doesn't look like a co-op save.
+func SteamIDFromPath(worldPath string) string {
+	abs, err := filepath.Abs(worldPath)
+	if err != nil {
+		return ""
+	}
+	parent := filepath.Base(filepath.Dir(abs))
+	if len(parent) == 17 && strings.HasPrefix(parent, "7656") &&
+		strings.Trim(parent, "0123456789") == "" {
+		return parent
+	}
+	return ""
+}
+
 // PlayerFileIDs lists the player ids present in a server world's Players
 // folder (excluding the co-op host slot and DPS sidecars).
 func PlayerFileIDs(gameDir, worldID string) []string {
