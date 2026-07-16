@@ -8,9 +8,11 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 
 	"palserver-manager/internal/config"
@@ -46,9 +48,11 @@ type job struct {
 // New wires a control panel over installDir. Existing on-disk settings are not
 // re-parsed; the panel starts from Palworld defaults and lets the user re-save.
 func New(installDir string) *Server {
+	mgr := steam.New(installDir)
+	mgr.MigrateLegacyInstall(os.Stdout)
 	return &Server{
 		installDir: installDir,
-		steam:      steam.New(installDir),
+		steam:      mgr,
 		settings:   config.Defaults(),
 	}
 }
@@ -120,7 +124,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-		if err := s.settings.Write(s.installDir); err != nil {
+		if err := s.settings.Write(s.steam.GameDir()); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -146,7 +150,7 @@ func (s *Server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	go func() {
-		err := s.steam.InstallOrUpdate(context.Background(), j.log)
+		err := s.steam.InstallOrUpdate(context.Background(), io.MultiWriter(j.log, os.Stdout))
 		s.mu.Lock()
 		j.Running = false
 		if err != nil {
@@ -169,7 +173,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.proc == nil {
-		s.proc = server.New(s.steam.PalServerBinary(), defaultServerArgs)
+		s.proc = server.New(s.steam.PalServerBinary(), defaultServerArgs, os.Stdout)
 	}
 	if err := s.proc.Start(); err != nil {
 		writeErr(w, http.StatusConflict, err)

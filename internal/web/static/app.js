@@ -12,7 +12,10 @@ async function api(path, opts) {
 
 // ---- status ----------------------------------------------------------------
 
+let lastStatus = null;
+
 function renderStatus(s) {
+  lastStatus = s;
   const pi = $("pill-install");
   pi.textContent = s.installed ? "설치됨" : "미설치";
   pi.className = "pill " + (s.installed ? "on" : "off");
@@ -24,6 +27,22 @@ function renderStatus(s) {
   $("btn-install").disabled = s.busy;
   $("btn-start").disabled = s.busy || s.running || !s.installed;
   $("btn-stop").disabled = s.busy || !s.running;
+
+  $("install-spinner").hidden = !s.busy;
+  const st = $("install-state");
+  if (s.busy) {
+    st.textContent = "설치/업데이트 진행 중… (처음 설치는 수 분 걸립니다)";
+    st.style.color = "";
+  } else if (s.jobError) {
+    st.textContent = "오류: " + s.jobError;
+    st.style.color = "var(--stop)";
+    renderProgress(null);
+  } else if (s.jobName === "install") {
+    st.textContent = "완료";
+    st.style.color = "var(--go)";
+  } else {
+    st.textContent = "";
+  }
 
   $("conn-port").textContent = s.port || "8211";
   renderConnect(s);
@@ -128,9 +147,9 @@ $("btn-install").onclick = async () => {
   try {
     await api("/api/install", { method: "POST" });
     $("install-log").hidden = false;
-    $("install-state").textContent = "설치 진행 중…";
+    refreshStatus();
     pollLogs();
-  } catch (e) { $("install-state").textContent = "오류: " + e.message; }
+  } catch (e) { flash("install-state", "오류: " + e.message, false); }
 };
 
 $("btn-start").onclick = async () => {
@@ -145,13 +164,63 @@ $("btn-stop").onclick = async () => {
   refreshStatus();
 };
 
+// ---- install progress -------------------------------------------------------
+
+// SteamCMD phase names, translated for the progress bar.
+const PHASE_KO = {
+  "verifying install": "설치 파일 검증",
+  "verifying update": "업데이트 검증",
+  "downloading": "다운로드",
+  "preallocating": "디스크 공간 할당",
+  "committing": "마무리",
+};
+
+// installProgress extracts the latest progress from SteamCMD's output, e.g.
+// " Update state (0x61) downloading, progress: 71.76 (92281301 / 128606066)".
+function installProgress(text) {
+  if (/Success! App '\d+' fully installed/.test(text)) {
+    return { label: "완료", pct: 100, done: true };
+  }
+  const re = /Update state \(0x[0-9a-fA-F]+\) ([a-z][a-z ]*), progress: ([0-9.]+)/g;
+  let m, last = null;
+  while ((m = re.exec(text))) {
+    if (m[1] === "unknown") continue; // trailing (0x0) marker resets to 0 — not real progress
+    last = m;
+  }
+  if (!last) return null;
+  return { label: PHASE_KO[last[1]] || last[1], pct: Math.min(100, parseFloat(last[2])), done: false };
+}
+
+function renderProgress(p) {
+  const box = $("install-progress");
+  if (!p) { box.hidden = true; return; }
+  box.hidden = false;
+  const fill = $("install-progress-fill");
+  fill.style.width = p.pct + "%";
+  fill.classList.toggle("done", p.done);
+  $("install-progress-text").textContent = `${p.label} ${p.pct.toFixed(1)}%`;
+}
+
 // ---- logs ------------------------------------------------------------------
+
+// setLog replaces a log pane's text, keeping it pinned to the newest lines
+// unless the user has scrolled up to read older output.
+function setLog(el, text) {
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.hidden = false;
+  el.textContent = text;
+  if (nearBottom) el.scrollTop = el.scrollHeight;
+}
 
 async function pollLogs() {
   try {
     const { install, server } = await api("/api/logs");
-    if (install) { $("install-log").hidden = false; $("install-log").textContent = install; }
-    if (server) { $("server-log").hidden = false; $("server-log").textContent = server; }
+    if (install) {
+      setLog($("install-log"), install);
+      const failed = lastStatus && !lastStatus.busy && lastStatus.jobError;
+      renderProgress(failed ? null : installProgress(install));
+    }
+    if (server) setLog($("server-log"), server);
   } catch (_) {}
 }
 

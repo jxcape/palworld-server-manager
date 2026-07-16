@@ -2,7 +2,15 @@
 //
 // It bootstraps SteamCMD itself (downloading + extracting the small platform
 // bootstrap on first use), then drives `app_update 2394010` to install or
-// patch the server into the manager's working directory.
+// patch the server. Layout under the manager directory:
+//
+//	<dir>/steamcmd/  SteamCMD bootstrap
+//	<dir>/server/    the game install (force_install_dir target)
+//
+// The two must be separate siblings: SteamCMD rejects a force_install_dir
+// that contains its own folder ("Please set the game install path to
+// something other than the Steam install folder") and silently installs to
+// its default library instead.
 package steam
 
 import (
@@ -34,6 +42,9 @@ func New(dir string) *Manager { return &Manager{Dir: dir} }
 
 func (m *Manager) steamDir() string { return filepath.Join(m.Dir, "steamcmd") }
 
+// GameDir is the directory the Palworld server itself is installed into.
+func (m *Manager) GameDir() string { return filepath.Join(m.Dir, "server") }
+
 // SteamCMDPath is the path to the SteamCMD executable for the current OS.
 func (m *Manager) SteamCMDPath() string {
 	if runtime.GOOS == "windows" {
@@ -42,18 +53,54 @@ func (m *Manager) SteamCMDPath() string {
 	return filepath.Join(m.steamDir(), "steamcmd.sh")
 }
 
+func palServerBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "PalServer.exe"
+	}
+	return "PalServer.sh"
+}
+
 // PalServerBinary is the path to the installed dedicated-server launcher.
 func (m *Manager) PalServerBinary() string {
-	if runtime.GOOS == "windows" {
-		return filepath.Join(m.Dir, "PalServer.exe")
-	}
-	return filepath.Join(m.Dir, "PalServer.sh")
+	return filepath.Join(m.GameDir(), palServerBinaryName())
 }
 
 // Installed reports whether the Palworld server launcher is present.
 func (m *Manager) Installed() bool {
 	_, err := os.Stat(m.PalServerBinary())
 	return err == nil
+}
+
+// legacyGameDir is where SteamCMD dropped the game when older versions of this
+// manager pointed force_install_dir at the steamcmd folder's parent and
+// SteamCMD fell back to its own default library.
+func (m *Manager) legacyGameDir() string {
+	return filepath.Join(m.steamDir(), "steamapps", "common", "PalServer")
+}
+
+// MigrateLegacyInstall moves a game install stranded in steamcmd's own library
+// (see legacyGameDir) into GameDir, bringing the app manifest along so the
+// next update validates in place instead of re-downloading. Best-effort: on
+// any failure it logs and returns, and the next install downloads fresh.
+func (m *Manager) MigrateLegacyInstall(log io.Writer) {
+	if m.Installed() {
+		return
+	}
+	legacy := m.legacyGameDir()
+	if _, err := os.Stat(filepath.Join(legacy, palServerBinaryName())); err != nil {
+		return
+	}
+	if err := os.Rename(legacy, m.GameDir()); err != nil {
+		fmt.Fprintf(log, "Found a previous server install at %s but could not move it: %v\n", legacy, err)
+		return
+	}
+	manifest := "appmanifest_" + PalServerAppID + ".acf"
+	oldManifest := filepath.Join(m.steamDir(), "steamapps", manifest)
+	newManifestDir := filepath.Join(m.GameDir(), "steamapps")
+	if err := os.MkdirAll(newManifestDir, 0o755); err == nil {
+		_ = os.Rename(oldManifest, filepath.Join(newManifestDir, manifest))
+	}
+	fmt.Fprintf(log, "Moved existing server install:\n  %s\n  -> %s\n", legacy, m.GameDir())
 }
 
 func steamCMDURL() (string, bool) {
@@ -116,13 +163,17 @@ func (m *Manager) InstallOrUpdate(ctx context.Context, log io.Writer) error {
 	if err := m.EnsureSteamCMD(ctx, log); err != nil {
 		return err
 	}
-	absDir, err := filepath.Abs(m.Dir)
+	m.MigrateLegacyInstall(log)
+	gameDir, err := filepath.Abs(m.GameDir())
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(gameDir, 0o755); err != nil {
 		return err
 	}
 	// force_install_dir must precede login; validate repairs partial installs.
 	args := []string{
-		"+force_install_dir", absDir,
+		"+force_install_dir", gameDir,
 		"+login", "anonymous",
 		"+app_update", PalServerAppID, "validate",
 		"+quit",

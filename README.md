@@ -36,6 +36,8 @@ palserver-manager -addr 127.0.0.1:8080 -dir palworld-server -open=true
 ```
 
 - `-addr` 패널 주소, `-dir` 서버 설치 폴더, `-open` 시작 시 브라우저 자동 열기
+- `-dir`를 상대 경로로 주면(기본값 포함) **실행파일이 있는 폴더 기준**으로 만든다. 어디서 실행하든 exe 옆에 `palworld-server\` 폴더가 생긴다.
+- 폴더 구조: `<dir>\steamcmd\`(SteamCMD), `<dir>\server\`(게임 서버 본체·설정·세이브)
 
 ## 친구 접속
 

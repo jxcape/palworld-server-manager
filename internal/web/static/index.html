@@ -23,7 +23,12 @@
       <p class="muted">SteamCMD로 Palworld 전용 서버(app 2394010)를 이 폴더에 내려받는다. 최초 설치는 수 분 걸리고, 이후 같은 버튼이 패치를 받아온다.</p>
       <div class="row">
         <button id="btn-install" class="btn">설치 / 업데이트 실행</button>
+        <span id="install-spinner" class="spinner" hidden></span>
         <span id="install-state" class="muted"></span>
+      </div>
+      <div id="install-progress" class="progress" hidden>
+        <div class="progress-track"><div id="install-progress-fill" class="progress-fill"></div></div>
+        <span id="install-progress-text" class="progress-text"></span>
       </div>
       <pre id="install-log" class="log" hidden></pre>
     </section>

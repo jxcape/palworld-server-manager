@@ -6,6 +6,7 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 type Process struct {
 	binary string
 	args   []string
+	echo   io.Writer
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
@@ -26,8 +28,10 @@ type Process struct {
 }
 
 // New returns a supervisor for the given launcher binary and extra args.
-func New(binary string, args []string) *Process {
-	return &Process{binary: binary, args: args, log: newRing(64 * 1024)}
+// When echo is non-nil, server output is mirrored to it (e.g. the console)
+// in addition to the bounded log kept for the panel.
+func New(binary string, args []string, echo io.Writer) *Process {
+	return &Process{binary: binary, args: args, echo: echo, log: newRing(64 * 1024)}
 }
 
 // Running reports whether the server process is currently alive.
@@ -73,8 +77,12 @@ func (p *Process) Start() error {
 	}
 	cmd := exec.Command(p.binary, p.args...)
 	cmd.Dir = filepath.Dir(p.binary)
-	cmd.Stdout = p.log
-	cmd.Stderr = p.log
+	var out io.Writer = p.log
+	if p.echo != nil {
+		out = io.MultiWriter(p.log, p.echo)
+	}
+	cmd.Stdout = out
+	cmd.Stderr = out
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", p.binary, err)
 	}

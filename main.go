@@ -20,11 +20,11 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "address the control panel listens on")
-	dir := flag.String("dir", "palworld-server", "directory to install and run the Palworld server in")
+	dir := flag.String("dir", "palworld-server", "directory to install and run the Palworld server in; a relative path is resolved next to this executable")
 	open := flag.Bool("open", true, "open the control panel in a browser on start")
 	flag.Parse()
 
-	absDir, err := filepath.Abs(*dir)
+	absDir, err := resolveDir(*dir)
 	if err != nil {
 		log.Fatalf("resolve dir: %v", err)
 	}
@@ -47,6 +47,22 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+// resolveDir turns the -dir flag into an absolute path. Relative paths are
+// anchored to the executable's directory, not the process working directory:
+// this binary is distributed as a standalone download, and double-clicking it
+// (or launching it from a shortcut) can start it with an arbitrary cwd, which
+// would scatter server installs across the filesystem.
+func resolveDir(dir string) (string, error) {
+	if filepath.IsAbs(dir) {
+		return filepath.Clean(dir), nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return filepath.Abs(dir)
+	}
+	return filepath.Join(filepath.Dir(exe), dir), nil
 }
 
 func openBrowser(url string) {
