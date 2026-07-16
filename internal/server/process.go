@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"sync"
 	"time"
@@ -110,13 +111,23 @@ func (p *Process) Stop() error {
 	p.mu.Unlock()
 
 	if runtime.GOOS == "windows" {
-		return proc.Kill()
+		// PalServer.exe is only a launcher: the actual game server runs as its
+		// child and inherits our output pipe. Kill the whole tree — killing
+		// just the parent orphans the game (still bound to the UDP port) and
+		// leaves Wait() blocked on the pipe the child keeps open.
+		if err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(proc.Pid)).Run(); err != nil {
+			_ = proc.Kill() // fallback; may orphan the child
+		}
+	} else {
+		_ = proc.Signal(syscall.SIGTERM)
 	}
-	_ = proc.Signal(syscall.SIGTERM)
 	select {
 	case <-done:
 		return nil
 	case <-time.After(15 * time.Second):
+		if runtime.GOOS == "windows" {
+			return fmt.Errorf("server process tree did not exit")
+		}
 		return proc.Kill()
 	}
 }
