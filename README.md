@@ -21,9 +21,9 @@ localhost에 웹 패널을 직접 띄운다.
 |----|------|
 | Windows | `palserver-manager-windows-amd64.exe` |
 | Linux | `palserver-manager-linux-amd64` |
-| macOS (Intel·Apple Silicon은 Rosetta) | `palserver-manager-macos-amd64` |
 
-> macOS는 Steam이 전용 서버 바이너리를 배포하지 않아 설치/실행 기능은 동작하지 않는다(패널 UI만 확인용).
+> macOS 릴리스는 v0.4.0부터 제공하지 않는다 — Steam이 전용 서버를 mac에 배포하지 않아
+> 원래 패널 UI 확인용이었고, 내장한 Oodle 해제기(ooz)가 x86 전용이라 Apple Silicon 빌드가 없다.
 > 실제 서버 운영은 Windows 또는 Linux에서.
 
 ## 실행

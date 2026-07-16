@@ -18,11 +18,9 @@ jobs:
             asset: palserver-manager-windows-amd64.exe
           - os: ubuntu-latest
             asset: palserver-manager-linux-amd64
-          # ooz's decompressor uses x86 SSE intrinsics, so macOS builds on the
-          # Intel runner; Apple Silicon runs the binary via Rosetta. The mac
-          # build is UI-only anyway (Steam ships no mac server).
-          - os: macos-13
-            asset: palserver-manager-macos-amd64
+          # No macOS asset since v0.4.0: ooz's decompressor needs x86 SSE, the
+          # Intel macOS runners are retired, and Steam ships no mac server —
+          # the mac build was only ever a UI preview.
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
