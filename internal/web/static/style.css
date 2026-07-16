@@ -150,6 +150,53 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.check input { width: 15px; height: 15px; }
+
+.grow { flex: 1; min-width: 220px; }
+.row input[type=text] {
+  background: #0f1116;
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 7px 9px;
+  border-radius: 7px;
+  font-size: 13.5px;
+}
+.row input[type=text]:focus { outline: none; border-color: var(--accent); }
+
+.worlds { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.world-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+.world-info { min-width: 0; }
+.world-info code { font-size: 12px; word-break: break-all; }
+.world-info .help { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  vertical-align: 1px;
+}
+.badge.coop { color: #cfe0f8; border-color: #35507e; background: #16233a; }
+.badge.server { color: #d8d2c0; border-color: #6e6136; background: #2e2916; }
+.badge.active { color: #cdeede; border-color: #2f6b4c; background: #16311f; }
+
 .log {
   margin-top: 14px;
   background: #0c0e12;

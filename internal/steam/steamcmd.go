@@ -16,6 +16,7 @@ package steam
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -191,6 +193,61 @@ func (m *Manager) InstallOrUpdate(ctx context.Context, log io.Writer) error {
 	}
 	fmt.Fprintln(log, "Palworld server installed/updated.")
 	return nil
+}
+
+var buildIDRe = regexp.MustCompile(`"buildid"\s*"(\d+)"`)
+
+// InstalledBuildID reports the Steam build id of the installed server by
+// reading its app manifest, or "" when unknown (not installed / no manifest).
+func (m *Manager) InstalledBuildID() string {
+	b, err := os.ReadFile(filepath.Join(m.GameDir(), "steamapps", "appmanifest_"+PalServerAppID+".acf"))
+	if err != nil {
+		return ""
+	}
+	if match := buildIDRe.FindSubmatch(b); match != nil {
+		return string(match[1])
+	}
+	return ""
+}
+
+// LatestBuildID asks Steam for the current public-branch build id of the
+// server app. It runs SteamCMD (app_info_print), so it takes tens of seconds
+// and needs the network.
+func (m *Manager) LatestBuildID(ctx context.Context) (string, error) {
+	if _, err := os.Stat(m.SteamCMDPath()); err != nil {
+		return "", fmt.Errorf("steamcmd not installed yet")
+	}
+	var out bytes.Buffer
+	cmd := exec.CommandContext(ctx, m.SteamCMDPath(),
+		"+login", "anonymous",
+		"+app_info_update", "1",
+		"+app_info_print", PalServerAppID,
+		"+quit",
+	)
+	cmd.Dir = m.steamDir()
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("steamcmd app_info_print: %w", err)
+	}
+	id, err := parsePublicBuildID(out.String())
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// parsePublicBuildID extracts branches.public.buildid from SteamCMD's
+// app_info_print VDF output.
+func parsePublicBuildID(vdf string) (string, error) {
+	i := strings.Index(vdf, `"public"`)
+	if i < 0 {
+		return "", fmt.Errorf("no public branch in app info")
+	}
+	if match := buildIDRe.FindStringSubmatch(vdf[i:]); match != nil {
+		return match[1], nil
+	}
+	return "", fmt.Errorf("no buildid in public branch")
 }
 
 func extractZip(r io.Reader, dest string) error {

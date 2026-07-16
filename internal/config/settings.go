@@ -185,14 +185,25 @@ func (s *Settings) INI() string {
 		"OptionSettings=" + s.OptionSettings() + "\n"
 }
 
-// ConfigPath returns the platform-specific PalWorldSettings.ini path under an
-// installed server directory.
-func ConfigPath(installDir string) string {
+func platformConfigDir(installDir string) string {
 	sub := "LinuxServer"
 	if runtime.GOOS == "windows" {
 		sub = "WindowsServer"
 	}
-	return filepath.Join(installDir, "Pal", "Saved", "Config", sub, "PalWorldSettings.ini")
+	return filepath.Join(installDir, "Pal", "Saved", "Config", sub)
+}
+
+// ConfigPath returns the platform-specific PalWorldSettings.ini path under an
+// installed server directory.
+func ConfigPath(installDir string) string {
+	return filepath.Join(platformConfigDir(installDir), "PalWorldSettings.ini")
+}
+
+// LocalSettingsPath returns the platform-specific GameUserSettings.ini path,
+// which holds DedicatedServerName — the folder name of the world the server
+// loads from Pal/Saved/SaveGames/0/.
+func LocalSettingsPath(installDir string) string {
+	return filepath.Join(platformConfigDir(installDir), "GameUserSettings.ini")
 }
 
 // Write persists the ini to its platform-specific location, creating parent

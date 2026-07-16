@@ -30,6 +30,12 @@
         <div class="progress-track"><div id="install-progress-fill" class="progress-fill"></div></div>
         <span id="install-progress-text" class="progress-text"></span>
       </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="au-enabled"> 자동 업데이트</label>
+        <button id="btn-au-check" class="btn">지금 확인</button>
+        <span id="au-state" class="muted"></span>
+      </div>
+      <p class="muted">켜두면 30분마다 새 버전을 확인하고, <b>접속자가 없을 때만</b> 저장 → 종료 → 패치 → 재시작한다. 실행 중인 서버의 접속자 확인에는 REST API가 필요하다(서버 설정에서 <code>REST API 사용</code>과 <code>관리자 비밀번호</code>를 켤 것). 정지된 서버는 바로 패치된다.</p>
       <pre id="install-log" class="log" hidden></pre>
     </section>
 
@@ -44,7 +50,23 @@
     </section>
 
     <section class="card">
-      <h2>3. 실행</h2>
+      <h2>3. 월드 불러오기 (선택)</h2>
+      <p class="muted">협동/싱글로 하던 월드를 이 서버로 가져오거나, 서버에 있는 다른 월드로 전환한다. 현재 활성 월드: <code id="world-active">(기본)</code></p>
+      <div id="world-list" class="worlds"><p class="muted">불러오는 중…</p></div>
+      <div class="row">
+        <input type="text" id="world-path" class="grow" placeholder="또는 월드 폴더 경로 직접 입력 (Level.sav가 있는 폴더)">
+        <button id="btn-world-import" class="btn">가져오기</button>
+        <span id="world-state" class="muted"></span>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="world-keep" checked> 월드에 저장된 게임 설정(WorldOption.sav)도 함께 유지</label>
+      </div>
+      <p class="muted">유지하면 경험치·난이도 등은 월드 자체 설정이 위 '2. 서버 설정'보다 <b>우선</b>한다. 협동 월드의 <b>호스트 캐릭터</b>는 전용 서버에서 새 캐릭터로 인식되는 게임 자체 제약이 있다(<a href="https://github.com/xNul/palworld-host-save-fix" target="_blank" rel="noopener">host-save-fix</a> 참고). 월드 변경은 서버가 정지된 상태에서만 가능.</p>
+      <pre id="world-log" class="log" hidden></pre>
+    </section>
+
+    <section class="card">
+      <h2>4. 실행</h2>
       <div class="row">
         <button id="btn-start" class="btn btn-go">서버 시작</button>
         <button id="btn-stop" class="btn btn-stop">서버 정지</button>

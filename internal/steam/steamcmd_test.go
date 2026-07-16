@@ -53,6 +53,64 @@ func TestMigrateLegacyInstallNoLegacy(t *testing.T) {
 	}
 }
 
+func TestInstalledBuildID(t *testing.T) {
+	m := New(t.TempDir())
+	if got := m.InstalledBuildID(); got != "" {
+		t.Errorf("no manifest but got build id %q", got)
+	}
+	manifest := `"AppState"
+{
+	"appid"		"2394010"
+	"universe"		"1"
+	"name"		"Palworld Dedicated Server"
+	"StateFlags"		"4"
+	"installdir"		"PalServer"
+	"buildid"		"13140990"
+}`
+	path := filepath.Join(m.GameDir(), "steamapps", "appmanifest_"+PalServerAppID+".acf")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.InstalledBuildID(); got != "13140990" {
+		t.Errorf("InstalledBuildID = %q, want 13140990", got)
+	}
+}
+
+func TestParsePublicBuildID(t *testing.T) {
+	vdf := `"2394010"
+{
+	"common" { "name" "Palworld Dedicated Server" }
+	"depots"
+	{
+		"branches"
+		{
+			"public"
+			{
+				"buildid"		"20241234"
+				"timeupdated"		"1719999999"
+			}
+			"beta"
+			{
+				"buildid"		"20259999"
+			}
+		}
+	}
+}`
+	got, err := parsePublicBuildID(vdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "20241234" {
+		t.Errorf("parsePublicBuildID = %q, want 20241234 (must not pick the beta branch)", got)
+	}
+	if _, err := parsePublicBuildID("no branches here"); err == nil {
+		t.Error("expected error for output without a public branch")
+	}
+}
+
 func TestMigrateLegacyInstallKeepsExistingInstall(t *testing.T) {
 	m := New(t.TempDir())
 	touch(t, m.PalServerBinary())

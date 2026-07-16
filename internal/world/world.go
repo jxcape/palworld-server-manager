@@ -1,0 +1,275 @@
+// Package world discovers Palworld world saves on this machine and imports
+// them into the managed dedicated server.
+//
+// A world is a folder containing Level.sav (plus LevelMeta.sav, Players/,
+// and — for co-op saves — WorldOption.sav). The dedicated server loads the
+// world named by DedicatedServerName in GameUserSettings.ini from
+// Pal/Saved/SaveGames/0/<name>. Co-op saves live per Steam account under
+// %LOCALAPPDATA%\Pal\Saved\SaveGames\<steamid>\<worldid>.
+//
+// Caveats surfaced to the UI, not solved here: WorldOption.sav overrides
+// PalWorldSettings.ini while present, and a co-op host's character keeps the
+// fixed id ...0001 that a dedicated server will not recognize as them.
+package world
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"palserver-manager/internal/config"
+)
+
+// World describes one discovered world save.
+type World struct {
+	ID             string    `json:"id"`     // folder name, referenced by DedicatedServerName
+	Path           string    `json:"path"`   // absolute folder path
+	Source         string    `json:"source"` // "server" | "coop"
+	ModTime        time.Time `json:"modTime"`
+	SizeMB         float64   `json:"sizeMB"`
+	Players        int       `json:"players"`
+	HasWorldOption bool      `json:"hasWorldOption"`
+	Active         bool      `json:"active"`
+}
+
+// ServerWorldsDir is where the dedicated server keeps its worlds.
+func ServerWorldsDir(gameDir string) string {
+	return filepath.Join(gameDir, "Pal", "Saved", "SaveGames", "0")
+}
+
+// coopSaveRoot is where the local Palworld game client keeps co-op /
+// single-player saves ("" if unknown on this platform).
+func coopSaveRoot() string {
+	local := os.Getenv("LOCALAPPDATA")
+	if local == "" {
+		return ""
+	}
+	return filepath.Join(local, "Pal", "Saved", "SaveGames")
+}
+
+// Inspect validates that path is a world folder and summarizes it.
+func Inspect(path string) (World, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return World{}, err
+	}
+	if _, err := os.Stat(filepath.Join(abs, "Level.sav")); err != nil {
+		return World{}, fmt.Errorf("%s: Level.sav가 없어 월드 폴더가 아닙니다", abs)
+	}
+	w := World{ID: filepath.Base(abs), Path: abs}
+	if info, err := os.Stat(filepath.Join(abs, "Level.sav")); err == nil {
+		w.ModTime = info.ModTime()
+	}
+	if _, err := os.Stat(filepath.Join(abs, "WorldOption.sav")); err == nil {
+		w.HasWorldOption = true
+	}
+	if entries, err := os.ReadDir(filepath.Join(abs, "Players")); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".sav") {
+				w.Players++
+			}
+		}
+	}
+	var size int64
+	_ = filepath.Walk(abs, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			size += info.Size()
+		}
+		return nil
+	})
+	w.SizeMB = float64(size) / (1024 * 1024)
+	return w, nil
+}
+
+// Discover lists worlds already on the server plus co-op saves found on this
+// machine, newest first. The active server world is flagged.
+func Discover(gameDir string) []World {
+	active := ActiveWorld(gameDir)
+	var out []World
+
+	if entries, err := os.ReadDir(ServerWorldsDir(gameDir)); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			w, err := Inspect(filepath.Join(ServerWorldsDir(gameDir), e.Name()))
+			if err != nil {
+				continue
+			}
+			w.Source = "server"
+			w.Active = w.ID == active
+			out = append(out, w)
+		}
+	}
+
+	if root := coopSaveRoot(); root != "" {
+		if accounts, err := os.ReadDir(root); err == nil {
+			for _, acct := range accounts {
+				if !acct.IsDir() {
+					continue
+				}
+				worlds, err := os.ReadDir(filepath.Join(root, acct.Name()))
+				if err != nil {
+					continue
+				}
+				for _, e := range worlds {
+					if !e.IsDir() {
+						continue
+					}
+					w, err := Inspect(filepath.Join(root, acct.Name(), e.Name()))
+					if err != nil {
+						continue
+					}
+					w.Source = "coop"
+					out = append(out, w)
+				}
+			}
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].ModTime.After(out[j].ModTime) })
+	return out
+}
+
+// ActiveWorld reads DedicatedServerName from GameUserSettings.ini, or "".
+func ActiveWorld(gameDir string) string {
+	b, err := os.ReadFile(config.LocalSettingsPath(gameDir))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "DedicatedServerName="); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// SetActive points DedicatedServerName at the given world id, preserving the
+// rest of GameUserSettings.ini (the server writes its own keys there).
+func SetActive(gameDir, id string) error {
+	const section = "[/Script/Pal.PalGameLocalSettings]"
+	path := config.LocalSettingsPath(gameDir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		content := section + "\nDedicatedServerName=" + id + "\n"
+		return os.WriteFile(path, []byte(content), 0o644)
+	}
+	if err != nil {
+		return err
+	}
+
+	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	replaced, sectionAt := false, -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == section {
+			sectionAt = i
+		}
+		if strings.HasPrefix(trimmed, "DedicatedServerName=") {
+			lines[i] = "DedicatedServerName=" + id
+			replaced = true
+		}
+	}
+	if !replaced {
+		if sectionAt >= 0 {
+			lines = append(lines[:sectionAt+1], append([]string{"DedicatedServerName=" + id}, lines[sectionAt+1:]...)...)
+		} else {
+			lines = append(lines, section, "DedicatedServerName="+id)
+		}
+	}
+	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
+}
+
+// Import makes the world at srcPath the server's active world. Worlds already
+// in the server's SaveGames are just activated; anything else is copied in
+// first. keepWorldOption controls whether a co-op world's embedded settings
+// (WorldOption.sav, which overrides PalWorldSettings.ini) survive the copy.
+// Progress goes to log. Returns the imported world's id.
+func Import(srcPath, gameDir string, keepWorldOption bool, log io.Writer) (string, error) {
+	src, err := Inspect(srcPath)
+	if err != nil {
+		return "", err
+	}
+	destRoot := ServerWorldsDir(gameDir)
+
+	srcAbs, _ := filepath.Abs(src.Path)
+	rootAbs, _ := filepath.Abs(destRoot)
+	if filepath.Dir(srcAbs) == rootAbs {
+		// Already a server world — just switch to it.
+		if err := SetActive(gameDir, src.ID); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(log, "활성 월드를 %s(으)로 변경했습니다.\n", src.ID)
+		return src.ID, nil
+	}
+
+	dest := filepath.Join(destRoot, src.ID)
+	if _, err := os.Stat(dest); err == nil {
+		return "", fmt.Errorf("서버에 같은 이름의 월드가 이미 있습니다: %s (폴더를 정리하거나 이름을 바꿔 주세요)", dest)
+	}
+	fmt.Fprintf(log, "월드 복사: %s\n  -> %s (%.1f MB)\n", srcAbs, dest, src.SizeMB)
+	if err := copyTree(srcAbs, dest, log); err != nil {
+		os.RemoveAll(dest) // don't leave a half-copied world behind
+		return "", err
+	}
+	if !keepWorldOption {
+		if err := os.Remove(filepath.Join(dest, "WorldOption.sav")); err == nil {
+			fmt.Fprintln(log, "WorldOption.sav 삭제 — 패널의 서버 설정(PalWorldSettings.ini)이 적용됩니다.")
+		}
+	} else if src.HasWorldOption {
+		fmt.Fprintln(log, "WorldOption.sav 유지 — 월드에 저장된 설정이 패널 설정보다 우선합니다.")
+	}
+	if err := SetActive(gameDir, src.ID); err != nil {
+		return "", err
+	}
+	fmt.Fprintf(log, "가져오기 완료. 활성 월드: %s\n", src.ID)
+	return src.ID, nil
+}
+
+// copyTree copies a directory recursively, logging progress every ~64MB.
+func copyTree(src, dest string, log io.Writer) error {
+	var copied int64
+	var lastReport int64
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dest, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.Create(target)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		n, err := io.Copy(out, in)
+		if err != nil {
+			return err
+		}
+		copied += n
+		if copied-lastReport > 64*1024*1024 {
+			lastReport = copied
+			fmt.Fprintf(log, "  ... %.0f MB 복사됨\n", float64(copied)/(1024*1024))
+		}
+		return out.Close()
+	})
+}

@@ -13,6 +13,8 @@ async function api(path, opts) {
 // ---- status ----------------------------------------------------------------
 
 let lastStatus = null;
+let wasBusy = false;
+let auToggling = false;
 
 function renderStatus(s) {
   lastStatus = s;
@@ -27,23 +29,46 @@ function renderStatus(s) {
   $("btn-install").disabled = s.busy;
   $("btn-start").disabled = s.busy || s.running || !s.installed;
   $("btn-stop").disabled = s.busy || !s.running;
+  $("btn-world-import").disabled = s.busy || s.running;
 
-  $("install-spinner").hidden = !s.busy;
+  const isWorldJob = s.jobName === "world-import";
+  $("install-spinner").hidden = !s.busy || isWorldJob;
   const st = $("install-state");
+  const ws = $("world-state");
   if (s.busy) {
-    st.textContent = "설치/업데이트 진행 중… (처음 설치는 수 분 걸립니다)";
-    st.style.color = "";
+    if (isWorldJob) {
+      ws.textContent = "월드 가져오는 중…";
+      ws.style.color = "";
+      st.textContent = "";
+    } else {
+      st.textContent = "설치/업데이트 진행 중… (처음 설치는 수 분 걸립니다)";
+      st.style.color = "";
+    }
   } else if (s.jobError) {
-    st.textContent = "오류: " + s.jobError;
-    st.style.color = "var(--stop)";
-    renderProgress(null);
-  } else if (s.jobName === "install") {
+    const el = isWorldJob ? ws : st;
+    el.textContent = "오류: " + s.jobError;
+    el.style.color = "var(--stop)";
+    if (!isWorldJob) renderProgress(null);
+  } else if (isWorldJob) {
+    ws.textContent = "완료";
+    ws.style.color = "var(--go)";
+  } else if (s.jobName === "install" || s.jobName === "auto-update") {
     st.textContent = "완료";
     st.style.color = "var(--go)";
   } else {
     st.textContent = "";
   }
+  // Refresh the world list when a world job just finished.
+  if (wasBusy && !s.busy && isWorldJob) loadWorlds();
+  wasBusy = s.busy;
 
+  const au = s.autoUpdate || {};
+  const auBox = $("au-enabled");
+  if (!auToggling && document.activeElement !== auBox) auBox.checked = !!au.enabled;
+  $("btn-au-check").disabled = !!au.checking;
+  $("au-state").textContent = au.checking ? "버전 확인 중… (수십 초 걸림)" : (au.lastResult || "");
+
+  $("world-active").textContent = s.activeWorld || "(기본)";
   $("conn-port").textContent = s.port || "8211";
   renderConnect(s);
 }
@@ -164,6 +189,111 @@ $("btn-stop").onclick = async () => {
   refreshStatus();
 };
 
+$("au-enabled").onchange = async (e) => {
+  auToggling = true;
+  try {
+    await api("/api/autoupdate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: e.target.checked }),
+    });
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    $("au-state").textContent = "오류: " + err.message;
+  }
+  auToggling = false;
+  refreshStatus();
+};
+
+$("btn-au-check").onclick = async () => {
+  try {
+    await api("/api/autoupdate/check", { method: "POST" });
+    $("au-state").textContent = "버전 확인 중… (수십 초 걸림)";
+  } catch (e) { $("au-state").textContent = "오류: " + e.message; }
+};
+
+// ---- worlds ----------------------------------------------------------------
+
+async function loadWorlds() {
+  let data;
+  try { data = await api("/api/worlds"); }
+  catch (e) { console.error(e); return; }
+  $("world-active").textContent = data.active || "(기본)";
+  const list = $("world-list");
+  list.innerHTML = "";
+  if (!data.worlds || !data.worlds.length) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "발견된 월드가 없다. 아래에 월드 폴더 경로를 직접 입력할 수 있다.";
+    list.appendChild(p);
+    return;
+  }
+  for (const w of data.worlds) list.appendChild(worldRow(w));
+}
+
+function worldRow(w) {
+  const row = document.createElement("div");
+  row.className = "world-row";
+
+  const info = document.createElement("div");
+  info.className = "world-info";
+  const line = document.createElement("div");
+  const badge = document.createElement("span");
+  badge.className = "badge " + w.source;
+  badge.textContent = w.source === "coop" ? "내 PC 협동" : "서버";
+  const id = document.createElement("code");
+  id.textContent = w.id;
+  id.title = w.path;
+  line.append(badge, " ", id);
+  if (w.active) {
+    const act = document.createElement("span");
+    act.className = "badge active";
+    act.textContent = "사용 중";
+    line.append(" ", act);
+  }
+  const help = document.createElement("div");
+  help.className = "help";
+  const date = w.modTime ? new Date(w.modTime).toLocaleString() : "";
+  help.textContent = `${date} · ${Math.round(w.sizeMB)}MB · 플레이어 ${w.players}명` +
+    (w.hasWorldOption ? " · 자체 게임 설정 포함" : "");
+  info.append(line, help);
+
+  const btn = document.createElement("button");
+  btn.className = "btn";
+  btn.textContent = w.source === "server" ? "이 월드 사용" : "가져오기";
+  btn.disabled = w.active || (lastStatus && (lastStatus.busy || lastStatus.running));
+  btn.onclick = () => importWorld(w.path);
+
+  row.append(info, btn);
+  return row;
+}
+
+async function importWorld(path) {
+  const ws = $("world-state");
+  try {
+    await api("/api/worlds/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, keepWorldOption: $("world-keep").checked }),
+    });
+    $("world-log").hidden = false;
+    refreshStatus();
+    pollLogs();
+  } catch (e) {
+    ws.textContent = "오류: " + e.message;
+    ws.style.color = "var(--stop)";
+  }
+}
+
+$("btn-world-import").onclick = () => {
+  const p = $("world-path").value.trim();
+  if (!p) {
+    $("world-state").textContent = "월드 폴더 경로를 입력하세요.";
+    return;
+  }
+  importWorld(p);
+};
+
 // ---- install progress -------------------------------------------------------
 
 // SteamCMD phase names, translated for the progress bar.
@@ -214,12 +344,13 @@ function setLog(el, text) {
 
 async function pollLogs() {
   try {
-    const { install, server } = await api("/api/logs");
+    const { install, world, server } = await api("/api/logs");
     if (install) {
       setLog($("install-log"), install);
       const failed = lastStatus && !lastStatus.busy && lastStatus.jobError;
       renderProgress(failed ? null : installProgress(install));
     }
+    if (world) setLog($("world-log"), world);
     if (server) setLog($("server-log"), server);
   } catch (_) {}
 }
@@ -227,6 +358,7 @@ async function pollLogs() {
 // ---- boot ------------------------------------------------------------------
 
 loadSettings().catch((e) => console.error(e));
+loadWorlds();
 refreshStatus();
 setInterval(refreshStatus, 3000);
 setInterval(pollLogs, 2000);

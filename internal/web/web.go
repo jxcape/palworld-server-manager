@@ -18,6 +18,7 @@ import (
 	"palserver-manager/internal/config"
 	"palserver-manager/internal/server"
 	"palserver-manager/internal/steam"
+	"palserver-manager/internal/world"
 )
 
 //go:embed static
@@ -36,6 +37,7 @@ type Server struct {
 	mu   sync.Mutex
 	proc *server.Process
 	job  *job
+	upd  updState
 }
 
 type job struct {
@@ -50,11 +52,14 @@ type job struct {
 func New(installDir string) *Server {
 	mgr := steam.New(installDir)
 	mgr.MigrateLegacyInstall(os.Stdout)
-	return &Server{
+	s := &Server{
 		installDir: installDir,
 		steam:      mgr,
 		settings:   config.Defaults(),
 	}
+	s.loadPanelConfig()
+	go s.autoUpdateLoop()
+	return s
 }
 
 // Handler returns the router for the whole panel.
@@ -66,6 +71,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/server/start", s.handleStart)
 	mux.HandleFunc("/api/server/stop", s.handleStop)
 	mux.HandleFunc("/api/logs", s.handleLogs)
+	mux.HandleFunc("/api/autoupdate", s.handleAutoUpdate)
+	mux.HandleFunc("/api/autoupdate/check", s.handleAutoUpdateCheck)
+	mux.HandleFunc("/api/worlds", s.handleWorlds)
+	mux.HandleFunc("/api/worlds/import", s.handleWorldImport)
 
 	sub, _ := fs.Sub(staticFS, "static")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
@@ -83,24 +92,30 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if s.job != nil {
 		jobName, jobErr, busy = s.job.Name, s.job.Err, s.job.Running
 	}
+	upd := s.upd
+	port := s.settings.Display("PublicPort")
+	serverName := s.settings.Display("ServerName")
 	s.mu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"installed":  s.steam.Installed(),
-		"running":    running,
-		"pid":        pid,
-		"busy":       busy,
-		"jobName":    jobName,
-		"jobError":   jobErr,
-		"port":       s.settings.Display("PublicPort"),
-		"serverName": s.settings.Display("ServerName"),
-		"lanIP":      lanIP(),
+		"installed":   s.steam.Installed(),
+		"running":     running,
+		"pid":         pid,
+		"busy":        busy,
+		"jobName":     jobName,
+		"jobError":    jobErr,
+		"port":        port,
+		"serverName":  serverName,
+		"lanIP":       lanIP(),
+		"activeWorld": world.ActiveWorld(s.steam.GameDir()),
+		"autoUpdate":  upd,
 	})
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		s.mu.Lock()
 		fields := make([]map[string]any, 0, len(curatedFields))
 		for _, f := range curatedFields {
 			kind, _ := s.settings.Kind(f.Key)
@@ -113,6 +128,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				"value":   s.settings.Display(f.Key),
 			})
 		}
+		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"fields": fields})
 	case http.MethodPost:
 		var body map[string]string
@@ -120,11 +136,15 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
+		s.mu.Lock()
 		if err := s.settings.Apply(body); err != nil {
+			s.mu.Unlock()
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-		if err := s.settings.Write(s.steam.GameDir()); err != nil {
+		err := s.settings.Write(s.steam.GameDir())
+		s.mu.Unlock()
+		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
 		}
@@ -203,9 +223,13 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	var installLog string
+	var installLog, worldLog string
 	if s.job != nil {
-		installLog = s.job.log.String()
+		if s.job.Name == "world-import" {
+			worldLog = s.job.log.String()
+		} else {
+			installLog = s.job.log.String()
+		}
 	}
 	proc := s.proc
 	s.mu.Unlock()
@@ -215,8 +239,104 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"install": installLog,
+		"world":   worldLog,
 		"server":  serverLog,
 	})
+}
+
+// handleAutoUpdate reads (GET) or toggles (POST {"enabled":bool}) the
+// auto-update switch. The switch is persisted in panel.json.
+func (s *Server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.mu.Lock()
+		upd := s.upd
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, upd)
+	case http.MethodPost:
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		s.mu.Lock()
+		s.upd.Enabled = body.Enabled
+		s.mu.Unlock()
+		s.savePanelConfig()
+		if body.Enabled {
+			s.autoUpdateTick(true)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// handleAutoUpdateCheck forces a version check right now ("지금 확인").
+func (s *Server) handleAutoUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.autoUpdateTick(true)
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+}
+
+// handleWorlds lists worlds on the server and co-op saves found on this PC.
+func (s *Server) handleWorlds(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active": world.ActiveWorld(s.steam.GameDir()),
+		"worlds": world.Discover(s.steam.GameDir()),
+	})
+}
+
+// handleWorldImport makes the given world folder the server's active world
+// (copying it into the server first when needed). Runs as a background job.
+func (s *Server) handleWorldImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Path            string `json:"path"`
+		KeepWorldOption bool   `json:"keepWorldOption"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Path == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("월드 폴더 경로가 필요합니다"))
+		return
+	}
+
+	s.mu.Lock()
+	if s.proc != nil && s.proc.Running() {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, errors.New("서버 실행 중에는 월드를 바꿀 수 없습니다 — 먼저 정지해 주세요"))
+		return
+	}
+	if s.job != nil && s.job.Running {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, errors.New("a task is already running"))
+		return
+	}
+	j := &job{Name: "world-import", Running: true, log: &safeBuf{}}
+	s.job = j
+	s.mu.Unlock()
+
+	go func() {
+		_, err := world.Import(body.Path, s.steam.GameDir(), body.KeepWorldOption, io.MultiWriter(j.log, os.Stdout))
+		s.mu.Lock()
+		j.Running = false
+		if err != nil {
+			j.Err = err.Error()
+		}
+		s.mu.Unlock()
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
