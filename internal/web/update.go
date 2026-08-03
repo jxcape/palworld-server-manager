@@ -36,6 +36,9 @@ type updState struct {
 
 type panelConfig struct {
 	AutoUpdate bool `json:"autoUpdate"`
+	// AutoStart starts the game server as soon as the panel starts, so an
+	// always-on host comes back up after a reboot without anyone clicking.
+	AutoStart bool `json:"autoStart"`
 	// ImportedPlayers records, per world id, the player files that came with
 	// the world when it was imported — the co-op friends. The host-fix UI
 	// must never offer those as rebind targets.
@@ -57,6 +60,7 @@ func (s *Server) loadPanelConfig() {
 	var cfg panelConfig
 	if json.Unmarshal(b, &cfg) == nil {
 		s.upd.Enabled = cfg.AutoUpdate
+		s.autoStart = cfg.AutoStart
 		s.importedPlayers = cfg.ImportedPlayers
 		s.hostSteamID = cfg.HostSteamID
 	}
@@ -70,7 +74,12 @@ func (s *Server) loadPanelConfig() {
 
 func (s *Server) savePanelConfig() {
 	s.mu.Lock()
-	cfg := panelConfig{AutoUpdate: s.upd.Enabled, ImportedPlayers: s.importedPlayers, HostSteamID: s.hostSteamID}
+	cfg := panelConfig{
+		AutoUpdate:      s.upd.Enabled,
+		AutoStart:       s.autoStart,
+		ImportedPlayers: s.importedPlayers,
+		HostSteamID:     s.hostSteamID,
+	}
 	s.mu.Unlock()
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	_ = os.WriteFile(s.panelConfigPath(), b, 0o644)

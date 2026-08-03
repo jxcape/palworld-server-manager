@@ -9,9 +9,6 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
-	"syscall"
 	"sync"
 	"time"
 )
@@ -78,6 +75,7 @@ func (p *Process) Start() error {
 	}
 	cmd := exec.Command(p.binary, p.args...)
 	cmd.Dir = filepath.Dir(p.binary)
+	prepareCmd(cmd)
 	var out io.Writer = p.log
 	if p.echo != nil {
 		out = io.MultiWriter(p.log, p.echo)
@@ -98,9 +96,11 @@ func (p *Process) Start() error {
 	return nil
 }
 
-// Stop asks the server to exit and waits briefly, escalating to a kill if it
-// does not terminate. On non-Windows it sends SIGTERM first so the game can
-// flush its save; Windows only supports Kill.
+// Stop asks the server to exit and waits, escalating to a force kill if it
+// does not terminate. Both platforms act on the whole process tree: the
+// launcher (PalServer.exe / PalServer.sh) is not the game — signalling only
+// it orphans a running game server that still holds the UDP port and keeps
+// autosaving.
 func (p *Process) Stop() error {
 	p.mu.Lock()
 	if !p.running() {
@@ -111,24 +111,21 @@ func (p *Process) Stop() error {
 	done := p.done
 	p.mu.Unlock()
 
-	if runtime.GOOS == "windows" {
-		// PalServer.exe is only a launcher: the actual game server runs as its
-		// child and inherits our output pipe. Kill the whole tree — killing
-		// just the parent orphans the game (still bound to the UDP port) and
-		// leaves Wait() blocked on the pipe the child keeps open.
-		if err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(proc.Pid)).Run(); err != nil {
-			_ = proc.Kill() // fallback; may orphan the child
-		}
-	} else {
-		_ = proc.Signal(syscall.SIGTERM)
+	if err := terminateTree(proc); err != nil {
+		return err
 	}
 	select {
 	case <-done:
 		return nil
-	case <-time.After(15 * time.Second):
-		if runtime.GOOS == "windows" {
+	case <-time.After(30 * time.Second): // large worlds take a while to flush
+		if err := killTree(proc); err != nil {
+			return err
+		}
+		select {
+		case <-done:
+			return nil
+		case <-time.After(10 * time.Second):
 			return fmt.Errorf("server process tree did not exit")
 		}
-		return proc.Kill()
 	}
 }

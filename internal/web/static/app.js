@@ -64,6 +64,9 @@ function renderStatus(s) {
   if (wasBusy && !s.busy && isWorldJob) loadWorlds();
   wasBusy = s.busy;
 
+  const asBox = $("as-enabled");
+  if (document.activeElement !== asBox) asBox.checked = !!s.autoStart;
+
   const au = s.autoUpdate || {};
   const auBox = $("au-enabled");
   if (!auToggling && document.activeElement !== auBox) auBox.checked = !!au.enabled;
@@ -189,6 +192,19 @@ $("btn-stop").onclick = async () => {
   try { await api("/api/server/stop", { method: "POST" }); }
   catch (e) { alert("정지 실패: " + e.message); }
   refreshStatus();
+};
+
+$("as-enabled").onchange = async (e) => {
+  try {
+    await api("/api/autostart", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: e.target.checked }),
+    });
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    alert("자동 시작 설정 실패: " + err.message);
+  }
 };
 
 $("au-enabled").onchange = async (e) => {

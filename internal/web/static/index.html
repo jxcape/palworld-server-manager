@@ -82,7 +82,9 @@
       <div class="row">
         <button id="btn-start" class="btn btn-go">서버 시작</button>
         <button id="btn-stop" class="btn btn-stop">서버 정지</button>
+        <label class="check"><input type="checkbox" id="as-enabled"> 패널 시작 시 서버 자동 시작</label>
       </div>
+      <p class="muted">24시간 서버라면 켜 둘 것 — 패널이 뜰 때(재부팅 포함) 서버도 함께 올라온다.</p>
       <div id="connect" class="connect"></div>
       <p class="muted">외부 친구가 접속하려면 라우터 포트포워딩(UDP <span id="conn-port">8211</span>) 또는 터널(playit.gg 등)이 필요하다. 같은 공유기 안이면 아래 로컬 주소로 바로 접속된다.</p>
       <pre id="server-log" class="log" hidden></pre>

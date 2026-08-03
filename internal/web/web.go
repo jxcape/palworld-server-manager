@@ -41,6 +41,7 @@ type Server struct {
 	proc            *server.Process
 	job             *job
 	upd             updState
+	autoStart       bool                // start the game server when the panel starts
 	importedPlayers map[string][]string // world id -> co-op player files at import time
 	hostSteamID     map[string]string   // world id -> host SteamID64 from the import source path
 }
@@ -64,7 +65,31 @@ func New(installDir string) *Server {
 	}
 	s.loadPanelConfig()
 	go s.autoUpdateLoop()
+	if s.autoStart {
+		go s.startServerIfPossible()
+	}
 	return s
+}
+
+// startServerIfPossible launches the game server on panel startup for hosts
+// running the panel as a service, so a reboot brings the world back by
+// itself. Failures are reported through the panel rather than fatal: the
+// user can always start it by hand.
+func (s *Server) startServerIfPossible() {
+	if !s.steam.Installed() {
+		fmt.Fprintln(os.Stdout, "auto-start: server not installed yet, skipping")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proc == nil {
+		s.proc = server.New(s.steam.PalServerBinary(), defaultServerArgs, os.Stdout)
+	}
+	if err := s.proc.Start(); err != nil {
+		fmt.Fprintf(os.Stdout, "auto-start failed: %v\n", err)
+		return
+	}
+	fmt.Fprintln(os.Stdout, "auto-start: game server started")
 }
 
 // Handler returns the router for the whole panel.
@@ -76,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/server/start", s.handleStart)
 	mux.HandleFunc("/api/server/stop", s.handleStop)
 	mux.HandleFunc("/api/logs", s.handleLogs)
+	mux.HandleFunc("/api/autostart", s.handleAutoStart)
 	mux.HandleFunc("/api/autoupdate", s.handleAutoUpdate)
 	mux.HandleFunc("/api/autoupdate/check", s.handleAutoUpdateCheck)
 	mux.HandleFunc("/api/worlds", s.handleWorlds)
@@ -99,6 +125,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		jobName, jobErr, busy = s.job.Name, s.job.Err, s.job.Running
 	}
 	upd := s.upd
+	autoStart := s.autoStart
 	port := s.settings.Display("PublicPort")
 	serverName := s.settings.Display("ServerName")
 	s.mu.Unlock()
@@ -115,6 +142,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"lanIP":       lanIP(),
 		"activeWorld": world.ActiveWorld(s.steam.GameDir()),
 		"autoUpdate":  upd,
+		"autoStart":   autoStart,
 	})
 }
 
@@ -278,6 +306,27 @@ func (s *Server) handleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// handleAutoStart toggles whether the game server starts with the panel
+// (POST {"enabled":bool}); the choice is persisted in panel.json.
+func (s *Server) handleAutoStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	s.autoStart = body.Enabled
+	s.mu.Unlock()
+	s.savePanelConfig()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // handleAutoUpdateCheck forces a version check right now ("지금 확인").

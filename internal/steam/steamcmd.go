@@ -155,6 +155,16 @@ func (m *Manager) EnsureSteamCMD(ctx context.Context, log io.Writer) error {
 		}
 		_ = os.Chmod(m.SteamCMDPath(), 0o755)
 	}
+	// A freshly extracted SteamCMD updates itself on its first run, and any
+	// app_update issued in that same session fails with "Missing
+	// configuration". Burn one run here so the real install starts against a
+	// ready client.
+	fmt.Fprintln(log, "Initializing SteamCMD (first-run self-update)...")
+	warmup := exec.CommandContext(ctx, m.SteamCMDPath(), "+quit")
+	warmup.Dir = m.steamDir()
+	warmup.Stdout = log
+	warmup.Stderr = log
+	_ = warmup.Run() // best effort: real errors surface on the install command
 	fmt.Fprintln(log, "SteamCMD ready.")
 	return nil
 }
