@@ -67,6 +67,11 @@ function renderStatus(s) {
   const asBox = $("as-enabled");
   if (document.activeElement !== asBox) asBox.checked = !!s.autoStart;
 
+  const ab = s.autoBackup || {};
+  const abBox = $("ab-enabled");
+  if (document.activeElement !== abBox) abBox.checked = !!ab.enabled;
+  $("ab-state").textContent = ab.lastResult || "";
+
   const au = s.autoUpdate || {};
   const auBox = $("au-enabled");
   if (!auToggling && document.activeElement !== auBox) auBox.checked = !!au.enabled;
@@ -192,6 +197,26 @@ $("btn-stop").onclick = async () => {
   try { await api("/api/server/stop", { method: "POST" }); }
   catch (e) { alert("정지 실패: " + e.message); }
   refreshStatus();
+};
+
+$("ab-enabled").onchange = async (e) => {
+  try {
+    await api("/api/autobackup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: e.target.checked }),
+    });
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    alert("자동 백업 설정 실패: " + err.message);
+  }
+};
+
+$("btn-backup-now").onclick = async () => {
+  try {
+    await api("/api/autobackup/now", { method: "POST" });
+    $("ab-state").textContent = "백업 중…";
+  } catch (e) { $("ab-state").textContent = "오류: " + e.message; }
 };
 
 $("as-enabled").onchange = async (e) => {

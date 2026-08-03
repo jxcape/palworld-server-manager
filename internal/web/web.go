@@ -41,6 +41,7 @@ type Server struct {
 	proc            *server.Process
 	job             *job
 	upd             updState
+	bkp             bkpState
 	autoStart       bool                // start the game server when the panel starts
 	importedPlayers map[string][]string // world id -> co-op player files at import time
 	hostSteamID     map[string]string   // world id -> host SteamID64 from the import source path
@@ -102,6 +103,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/server/stop", s.handleStop)
 	mux.HandleFunc("/api/logs", s.handleLogs)
 	mux.HandleFunc("/api/autostart", s.handleAutoStart)
+	mux.HandleFunc("/api/autobackup", s.handleAutoBackup)
+	mux.HandleFunc("/api/autobackup/now", s.handleBackupNow)
 	mux.HandleFunc("/api/autoupdate", s.handleAutoUpdate)
 	mux.HandleFunc("/api/autoupdate/check", s.handleAutoUpdateCheck)
 	mux.HandleFunc("/api/worlds", s.handleWorlds)
@@ -125,6 +128,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		jobName, jobErr, busy = s.job.Name, s.job.Err, s.job.Running
 	}
 	upd := s.upd
+	bkp := s.bkp
 	autoStart := s.autoStart
 	port := s.settings.Display("PublicPort")
 	serverName := s.settings.Display("ServerName")
@@ -143,6 +147,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"activeWorld": world.ActiveWorld(s.steam.GameDir()),
 		"autoUpdate":  upd,
 		"autoStart":   autoStart,
+		"autoBackup":  bkp,
 	})
 }
 
@@ -327,6 +332,61 @@ func (s *Server) handleAutoStart(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	s.savePanelConfig()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleAutoBackup toggles the 30-minute world snapshot (POST
+// {"enabled":bool}); the choice is persisted in panel.json.
+func (s *Server) handleAutoBackup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	s.bkp.Enabled = body.Enabled
+	s.mu.Unlock()
+	s.savePanelConfig()
+	if body.Enabled {
+		go s.backupNow()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleBackupNow snapshots the world immediately ("지금 백업").
+func (s *Server) handleBackupNow(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	go s.backupNow()
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+}
+
+// backupNow runs one snapshot regardless of the interval or whether the
+// world changed.
+func (s *Server) backupNow() {
+	worldID := world.ActiveWorld(s.steam.GameDir())
+	if worldID == "" {
+		s.mu.Lock()
+		s.bkp.LastResult = "활성 월드가 없어 백업하지 않았습니다."
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Lock()
+	if s.bkp.running {
+		s.mu.Unlock()
+		return
+	}
+	s.bkp.running = true
+	s.mu.Unlock()
+	worldDir := filepath.Join(world.ServerWorldsDir(s.steam.GameDir()), worldID)
+	s.runBackup(worldDir, world.WorldModTime(worldDir))
 }
 
 // handleAutoUpdateCheck forces a version check right now ("지금 확인").

@@ -247,16 +247,83 @@ func HostFixCandidates(gameDir string, excludeIDs []string) HostFixInfo {
 // BackupWorld copies the active world folder into <installBase>/backups,
 // returning the backup path.
 func BackupWorld(worldDir, backupRoot string) (string, error) {
+	return Backup(worldDir, backupRoot, "hostfix")
+}
+
+// skippedInBackup are world subfolders a snapshot does not need: the game's
+// own rolling backups (which would multiply every snapshot's size) and its
+// transactional-save scratch areas.
+var skippedInBackup = map[string]bool{
+	"backup":          true,
+	"world_save_bak":  true,
+	"world_save_temp": true,
+}
+
+// Backup snapshots a world into backupRoot as <world>-<tag>-<timestamp>.
+func Backup(worldDir, backupRoot, tag string) (string, error) {
 	stamp := time.Now().Format("2006-01-02-150405")
-	dest := filepath.Join(backupRoot, filepath.Base(worldDir)+"-hostfix-"+stamp)
+	dest := filepath.Join(backupRoot, filepath.Base(worldDir)+"-"+tag+"-"+stamp)
 	if err := os.MkdirAll(backupRoot, 0o755); err != nil {
 		return "", err
 	}
-	if err := copyTree(worldDir, dest, io.Discard); err != nil {
+	if err := copyTreeSkip(worldDir, dest, skippedInBackup, io.Discard); err != nil {
 		os.RemoveAll(dest)
 		return "", err
 	}
 	return dest, nil
+}
+
+// PruneBackups deletes all but the newest keep snapshots carrying tag,
+// returning how many were removed.
+func PruneBackups(backupRoot, tag string, keep int) int {
+	entries, err := os.ReadDir(backupRoot)
+	if err != nil {
+		return 0
+	}
+	var names []string
+	for _, e := range entries {
+		// Names end with -<tag>-<timestamp>, so sorting by name is
+		// chronological within a tag.
+		if e.IsDir() && strings.Contains(e.Name(), "-"+tag+"-") {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) <= keep {
+		return 0
+	}
+	sort.Strings(names)
+	removed := 0
+	for _, name := range names[:len(names)-keep] {
+		if os.RemoveAll(filepath.Join(backupRoot, name)) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// CountBackups reports how many snapshots carrying tag exist.
+func CountBackups(backupRoot, tag string) int {
+	entries, err := os.ReadDir(backupRoot)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range entries {
+		if e.IsDir() && strings.Contains(e.Name(), "-"+tag+"-") {
+			n++
+		}
+	}
+	return n
+}
+
+// WorldModTime reports when the world was last written, used to skip
+// snapshots of an idle world.
+func WorldModTime(worldDir string) time.Time {
+	info, err := os.Stat(filepath.Join(worldDir, "Level.sav"))
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 // ActiveWorld reads DedicatedServerName from GameUserSettings.ini, or "".
@@ -361,6 +428,12 @@ func Import(srcPath, gameDir string, keepWorldOption bool, log io.Writer) (strin
 
 // copyTree copies a directory recursively, logging progress every ~64MB.
 func copyTree(src, dest string, log io.Writer) error {
+	return copyTreeSkip(src, dest, nil, log)
+}
+
+// copyTreeSkip copies a directory recursively, omitting top-level entries
+// named in skip.
+func copyTreeSkip(src, dest string, skip map[string]bool, log io.Writer) error {
 	var copied int64
 	var lastReport int64
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
@@ -370,6 +443,12 @@ func copyTree(src, dest string, log io.Writer) error {
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
 			return err
+		}
+		if skip[strings.Split(filepath.ToSlash(rel), "/")[0]] {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		target := filepath.Join(dest, rel)
 		if info.IsDir() {

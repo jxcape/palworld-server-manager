@@ -85,6 +85,12 @@
         <label class="check"><input type="checkbox" id="as-enabled"> 패널 시작 시 서버 자동 시작</label>
       </div>
       <p class="muted">24시간 서버라면 켜 둘 것 — 패널이 뜰 때(재부팅 포함) 서버도 함께 올라온다.</p>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="ab-enabled"> 자동 백업 (30분마다)</label>
+        <button id="btn-backup-now" class="btn">지금 백업</button>
+        <span id="ab-state" class="muted"></span>
+      </div>
+      <p class="muted">활성 월드를 <code>backups/</code>에 스냅샷으로 보관한다(최근 48개 = 24시간분, 오래된 것은 자동 삭제). 월드가 바뀌지 않았으면 건너뛴다. REST API가 켜져 있으면 저장을 먼저 요청해 더 최신 상태로 백업한다.</p>
       <div id="connect" class="connect"></div>
       <p class="muted">외부 친구가 접속하려면 라우터 포트포워딩(UDP <span id="conn-port">8211</span>) 또는 터널(playit.gg 등)이 필요하다. 같은 공유기 안이면 아래 로컬 주소로 바로 접속된다.</p>
       <pre id="server-log" class="log" hidden></pre>

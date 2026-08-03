@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"palserver-manager/internal/palapi"
+	"palserver-manager/internal/world"
 )
 
 // Auto-update: periodically compare the installed build against Steam's
@@ -21,7 +22,20 @@ const (
 	fullCheckInterval = 30 * time.Minute // how often to ask Steam for the latest build
 	retryInterval     = 5 * time.Minute  // how often to re-check players while an update is pending
 	updateGraceSecs   = 10               // shutdown notice given to the (empty) server
+
+	// Auto-backup rides the same 30-minute cycle as the update check.
+	backupInterval = 30 * time.Minute
+	// 24 hours of history; a snapshot is a couple of MB, and identical
+	// snapshots are skipped, so an idle world costs nothing.
+	backupsKept = 48
 )
+
+// backupRuntime holds fields of the auto-backup state that are not sent to
+// the UI. Guarded by Server.mu.
+type backupRuntime struct {
+	running      bool
+	lastWorldMod time.Time
+}
 
 // updState is the auto-updater's UI-facing state. Guarded by Server.mu.
 type updState struct {
@@ -39,6 +53,8 @@ type panelConfig struct {
 	// AutoStart starts the game server as soon as the panel starts, so an
 	// always-on host comes back up after a reboot without anyone clicking.
 	AutoStart bool `json:"autoStart"`
+	// AutoBackup snapshots the active world every 30 minutes.
+	AutoBackup bool `json:"autoBackup"`
 	// ImportedPlayers records, per world id, the player files that came with
 	// the world when it was imported — the co-op friends. The host-fix UI
 	// must never offer those as rebind targets.
@@ -61,6 +77,7 @@ func (s *Server) loadPanelConfig() {
 	if json.Unmarshal(b, &cfg) == nil {
 		s.upd.Enabled = cfg.AutoUpdate
 		s.autoStart = cfg.AutoStart
+		s.bkp.Enabled = cfg.AutoBackup
 		s.importedPlayers = cfg.ImportedPlayers
 		s.hostSteamID = cfg.HostSteamID
 	}
@@ -77,6 +94,7 @@ func (s *Server) savePanelConfig() {
 	cfg := panelConfig{
 		AutoUpdate:      s.upd.Enabled,
 		AutoStart:       s.autoStart,
+		AutoBackup:      s.bkp.Enabled,
 		ImportedPlayers: s.importedPlayers,
 		HostSteamID:     s.hostSteamID,
 	}
@@ -87,8 +105,93 @@ func (s *Server) savePanelConfig() {
 
 func (s *Server) autoUpdateLoop() {
 	for range time.Tick(time.Minute) {
+		s.autoBackupTick()
 		s.autoUpdateTick(false)
 	}
+}
+
+// bkpState is the auto-backup's state; the exported fields reach the UI.
+type bkpState struct {
+	Enabled    bool      `json:"enabled"`
+	Last       time.Time `json:"last"`
+	LastResult string    `json:"lastResult"`
+	Count      int       `json:"count"`
+
+	backupRuntime
+}
+
+// autoBackupTick snapshots the active world every backupInterval, skipping
+// worlds that have not been written since the last snapshot so an idle
+// server does not accumulate identical copies.
+func (s *Server) autoBackupTick() {
+	s.mu.Lock()
+	enabled := s.bkp.Enabled
+	last := s.bkp.Last
+	running := s.bkp.running
+	s.mu.Unlock()
+	if !enabled || running || time.Since(last) < backupInterval {
+		return
+	}
+
+	worldID := world.ActiveWorld(s.steam.GameDir())
+	if worldID == "" {
+		return
+	}
+	worldDir := filepath.Join(world.ServerWorldsDir(s.steam.GameDir()), worldID)
+	modTime := world.WorldModTime(worldDir)
+	if modTime.IsZero() {
+		return
+	}
+
+	s.mu.Lock()
+	unchanged := !s.bkp.lastWorldMod.IsZero() && modTime.Equal(s.bkp.lastWorldMod)
+	if unchanged {
+		s.bkp.Last = time.Now() // re-arm the timer; nothing to copy
+		s.mu.Unlock()
+		return
+	}
+	s.bkp.running = true
+	s.mu.Unlock()
+
+	go s.runBackup(worldDir, modTime)
+}
+
+func (s *Server) runBackup(worldDir string, modTime time.Time) {
+	// Ask the server to flush first when the REST API is available, so the
+	// snapshot reflects live play rather than the last autosave.
+	s.mu.Lock()
+	restReady := s.proc != nil && s.proc.Running() &&
+		s.settings.Display("RESTAPIEnabled") == "True" && s.settings.Display("AdminPassword") != ""
+	restPort := s.settings.Display("RESTAPIPort")
+	adminPW := s.settings.Display("AdminPassword")
+	s.mu.Unlock()
+	saved := ""
+	if restReady {
+		if err := palapi.New(restPort, adminPW).Save(); err == nil {
+			saved = " (저장 후)"
+			modTime = world.WorldModTime(worldDir)
+		}
+	}
+
+	root := filepath.Join(s.installDir, "backups")
+	path, err := world.Backup(worldDir, root, "auto")
+	pruned := 0
+	if err == nil {
+		pruned = world.PruneBackups(root, "auto", backupsKept)
+	}
+
+	s.mu.Lock()
+	s.bkp.running = false
+	s.bkp.Last = time.Now()
+	if err != nil {
+		s.bkp.LastResult = "백업 실패: " + err.Error()
+	} else {
+		s.bkp.lastWorldMod = modTime
+		s.bkp.Count = world.CountBackups(root, "auto")
+		s.bkp.LastResult = fmt.Sprintf("%s%s 보관 (보관본 %d개, 오래된 %d개 정리)",
+			filepath.Base(path), saved, s.bkp.Count, pruned)
+	}
+	s.mu.Unlock()
 }
 
 // autoUpdateTick decides whether a check is due and kicks it off in the

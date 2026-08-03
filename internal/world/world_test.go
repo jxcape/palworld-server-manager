@@ -131,6 +131,72 @@ func TestSetActivePreservesExistingIni(t *testing.T) {
 	}
 }
 
+func TestBackupSkipsGameOwnFolders(t *testing.T) {
+	src := fakeWorld(t, t.TempDir(), "WORLD1", true)
+	// The game's rolling backups and transactional scratch must not be
+	// copied: they would multiply every snapshot's size.
+	for _, junk := range []string{
+		filepath.Join("backup", "local", "old", "LocalData.sav"),
+		filepath.Join("world_save_bak", "Level.sav"),
+		filepath.Join("world_save_temp", "Level.sav"),
+	} {
+		path := filepath.Join(src, junk)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("junk"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	root := t.TempDir()
+	dest, err := Backup(src, root, "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "Level.sav")); err != nil {
+		t.Errorf("world data missing from snapshot: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "Players", "AAAA.sav")); err != nil {
+		t.Errorf("player saves missing from snapshot: %v", err)
+	}
+	for _, skipped := range []string{"backup", "world_save_bak", "world_save_temp"} {
+		if _, err := os.Stat(filepath.Join(dest, skipped)); !os.IsNotExist(err) {
+			t.Errorf("%s should not be in the snapshot (err=%v)", skipped, err)
+		}
+	}
+}
+
+func TestPruneBackupsKeepsNewest(t *testing.T) {
+	root := t.TempDir()
+	// Names sort chronologically, and only the matching tag is touched.
+	for _, name := range []string{
+		"W-auto-2026-08-01-100000", "W-auto-2026-08-01-110000",
+		"W-auto-2026-08-01-120000", "W-hostfix-2026-08-01-090000",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := PruneBackups(root, "auto", 2); got != 1 {
+		t.Errorf("pruned %d, want 1", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, "W-auto-2026-08-01-100000")); !os.IsNotExist(err) {
+		t.Error("oldest auto snapshot should have been removed")
+	}
+	for _, keep := range []string{"W-auto-2026-08-01-120000", "W-hostfix-2026-08-01-090000"} {
+		if _, err := os.Stat(filepath.Join(root, keep)); err != nil {
+			t.Errorf("%s should have survived: %v", keep, err)
+		}
+	}
+	if got := CountBackups(root, "auto"); got != 2 {
+		t.Errorf("CountBackups = %d, want 2", got)
+	}
+	if got := PruneBackups(root, "auto", 5); got != 0 {
+		t.Errorf("pruned %d with keep above count, want 0", got)
+	}
+}
+
 func TestDiscoverFindsCoopSaves(t *testing.T) {
 	gameDir := t.TempDir()
 	local := t.TempDir()
