@@ -42,6 +42,8 @@ type Server struct {
 	job             *job
 	upd             updState
 	bkp             bkpState
+	authUser        string              // HTTP Basic credentials; empty means no auth
+	authPass        string
 	autoStart       bool                // start the game server when the panel starts
 	importedPlayers map[string][]string // world id -> co-op player files at import time
 	hostSteamID     map[string]string   // world id -> host SteamID64 from the import source path
@@ -93,6 +95,14 @@ func (s *Server) startServerIfPossible() {
 	fmt.Fprintln(os.Stdout, "auto-start: game server started")
 }
 
+// SetAuth requires HTTP Basic credentials for every panel request. Empty
+// values leave the panel open, which is only safe on a loopback address.
+func (s *Server) SetAuth(user, pass string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authUser, s.authPass = user, pass
+}
+
 // Handler returns the router for the whole panel.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -113,6 +123,13 @@ func (s *Server) Handler() http.Handler {
 
 	sub, _ := fs.Sub(staticFS, "static")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
+
+	s.mu.Lock()
+	user, pass := s.authUser, s.authPass
+	s.mu.Unlock()
+	if user != "" && pass != "" {
+		return basicAuth(mux, user, pass)
+	}
 	return mux
 }
 

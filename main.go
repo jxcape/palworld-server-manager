@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"palserver-manager/internal/web"
@@ -22,7 +23,16 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "address the control panel listens on")
 	dir := flag.String("dir", "palworld-server", "directory to install and run the Palworld server in; a relative path is resolved next to this executable")
 	open := flag.Bool("open", true, "open the control panel in a browser on start")
+	auth := flag.String("auth", "", "require login as user:password (mandatory when -addr is reachable from other machines)")
 	flag.Parse()
+
+	user, pass, _ := strings.Cut(*auth, ":")
+	if *auth != "" && (user == "" || pass == "") {
+		log.Fatal("-auth 형식은 사용자이름:비밀번호 입니다")
+	}
+	if err := web.RequireAuthForPublic(*addr, user, pass); err != nil {
+		log.Fatal(err)
+	}
 
 	absDir, err := resolveDir(*dir)
 	if err != nil {
@@ -33,10 +43,15 @@ func main() {
 	}
 
 	panel := web.New(absDir)
+	panel.SetAuth(user, pass)
 	srv := &http.Server{Addr: *addr, Handler: panel.Handler()}
 
 	url := "http://" + *addr
-	fmt.Printf("Palworld server control panel\n  install dir: %s\n  panel:       %s\n", absDir, url)
+	login := "없음 (localhost 전용)"
+	if user != "" {
+		login = "필요 (사용자: " + user + ")"
+	}
+	fmt.Printf("Palworld server control panel\n  install dir: %s\n  panel:       %s\n  로그인:       %s\n", absDir, url, login)
 
 	if *open {
 		go func() {
