@@ -74,6 +74,15 @@
           <button id="btn-hostfix-steam" class="btn">Steam ID로 이어받기</button>
         </div>
       </div>
+      <div id="fixbuildings" class="hostfix" hidden>
+        <h3>베이스 소유권 복구</h3>
+        <p class="muted">이전에 캐릭터를 이어받았지만 <b>건물이 아직 옛 협동 ID 소유</b>로 남아 있다. 이 상태면 상자를 열 때 이름이 빠진 "<i>의 스토리지 열기</i>"가 뜨고 열리지 않는다. 복구하면 베이스·상자·제작대가 다시 내 것이 된다. 실행 전 월드가 자동 백업된다.</p>
+        <div class="row">
+          <select id="fixbuildings-owner"></select>
+          <button id="btn-fixbuildings" class="btn btn-go">이 캐릭터를 베이스 주인으로</button>
+          <span id="fixbuildings-count" class="muted"></span>
+        </div>
+      </div>
       <pre id="world-log" class="log" hidden></pre>
     </section>
 

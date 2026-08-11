@@ -32,14 +32,15 @@ function renderStatus(s) {
   $("btn-world-import").disabled = s.busy || s.running;
   $("btn-hostfix").disabled = s.busy || s.running;
   $("btn-hostfix-steam").disabled = s.busy || s.running;
+  $("btn-fixbuildings").disabled = s.busy || s.running;
 
-  const isWorldJob = s.jobName === "world-import" || s.jobName === "host-fix";
+  const isWorldJob = s.jobName === "world-import" || s.jobName === "host-fix" || s.jobName === "fix-buildings";
   $("install-spinner").hidden = !s.busy || isWorldJob;
   const st = $("install-state");
   const ws = $("world-state");
   if (s.busy) {
     if (isWorldJob) {
-      ws.textContent = s.jobName === "host-fix" ? "캐릭터 이어받는 중…" : "월드 가져오는 중…";
+      ws.textContent = { "host-fix": "캐릭터 이어받는 중…", "fix-buildings": "건물 소유권 복구 중…" }[s.jobName] || "월드 가져오는 중…";
       ws.style.color = "";
       st.textContent = "";
     } else {
@@ -263,6 +264,22 @@ async function loadWorlds() {
   catch (e) { console.error(e); return; }
   $("world-active").textContent = data.active || "(기본)";
   renderHostFix(data.hostFix, data.hostFixSuggested);
+
+  const stale = data.staleBuildings || 0;
+  $("fixbuildings").hidden = stale === 0;
+  $("fixbuildings-count").textContent = stale ? `옛 ID 소유 건물 ${stale}채` : "";
+  if (stale) {
+    const sel = $("fixbuildings-owner");
+    const keep = sel.value;
+    sel.innerHTML = "";
+    for (const p of data.buildingOwners || []) {
+      const o = document.createElement("option");
+      o.value = p.uid;
+      o.textContent = `${p.name || "(이름 없음)"} (Lv.${p.level})`;
+      sel.appendChild(o);
+    }
+    if (keep) sel.value = keep;
+  }
   const list = $("world-list");
   list.innerHTML = "";
   if (!data.worlds || !data.worlds.length) {
@@ -301,6 +318,30 @@ function renderHostFix(hf, suggested) {
     sel.appendChild(o);
   }
 }
+
+$("btn-fixbuildings").onclick = async () => {
+  const ws = $("world-state");
+  const sel = $("fixbuildings-owner");
+  if (!sel.value) {
+    ws.textContent = "베이스 주인이 될 캐릭터를 선택하세요.";
+    return;
+  }
+  const who = sel.options[sel.selectedIndex].textContent;
+  if (!confirm(`옛 ID로 남은 건물의 주인을 ${who} 으로 되돌립니다.\n월드는 자동 백업됩니다. 진행할까요?`)) return;
+  try {
+    await api("/api/worlds/fixbuildings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ newGuid: sel.value }),
+    });
+    $("world-log").hidden = false;
+    refreshStatus();
+    pollLogs();
+  } catch (e) {
+    ws.textContent = "오류: " + e.message;
+    ws.style.color = "var(--stop)";
+  }
+};
 
 $("btn-hostfix-steam").onclick = async () => {
   const ws = $("world-state");

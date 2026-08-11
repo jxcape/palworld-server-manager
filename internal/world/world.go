@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"palserver-manager/internal/config"
+	"palserver-manager/internal/sav"
 )
 
 // World describes one discovered world save.
@@ -242,6 +243,27 @@ func HostFixCandidates(gameDir string, excludeIDs []string) HostFixInfo {
 		return info.Candidates[i].ModTime.After(info.Candidates[j].ModTime)
 	})
 	return info
+}
+
+// StaleBuildings reports how many structures in the active world are still
+// owned by the co-op host id. A world imported before v0.4.6 has its whole
+// base in this state: storage boxes show an empty owner name and refuse to
+// open. Returns 0 when there is nothing to repair.
+func StaleBuildings(gameDir string) (int, string) {
+	active := ActiveWorld(gameDir)
+	if active == "" {
+		return 0, ""
+	}
+	worldDir := filepath.Join(ServerWorldsDir(gameDir), active)
+	raw, err := os.ReadFile(filepath.Join(worldDir, "Level.sav"))
+	if err != nil {
+		return 0, ""
+	}
+	n, err := sav.CountStaleBuildings(raw, sav.CoopHostID)
+	if err != nil {
+		return 0, ""
+	}
+	return n, worldDir
 }
 
 // BackupWorld copies the active world folder into <installBase>/backups,

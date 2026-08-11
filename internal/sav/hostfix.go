@@ -110,8 +110,8 @@ func FixHostSave(worldDir, oldHex, newHex string, log io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("Level.sav 분석 실패: %w", err)
 	}
-	fmt.Fprintf(log, "월드 재연결: 캐릭터 맵 %d건, 길드 참조 %d건, 팰 소유권 %d건\n",
-		stats.charKeys, stats.guildRefs, stats.owners)
+	fmt.Fprintf(log, "월드 재연결: 캐릭터 맵 %d건, 길드 참조 %d건, 팰 소유권 %d건, 건물 %d건(오프셋 %d)\n",
+		stats.charKeys, stats.guildRefs, stats.owners, stats.built, stats.builtOffset)
 
 	// All parsing succeeded — mutate in memory, then write.
 	for _, p := range oldPatches {
@@ -281,15 +281,29 @@ func planPlayerPatches(data []byte, cur, next GUID) (patches []patch, instance G
 }
 
 type levelStats struct {
-	charKeys  int
-	guildRefs int
-	owners    int
+	charKeys    int
+	guildRefs   int
+	owners      int
+	built       int
+	builtOffset int
 }
 
 // planLevelPatches locates both character-map keys, guild-roster references,
 // and every OwnerPlayerUId occurrence for the swap.
 func planLevelPatches(data []byte, swap swapper, oldInst, newInst GUID) (patches []patch, stats levelStats, err error) {
 	defer catchWalk(&err)
+
+	// Players who already own structures tell us where the builder field
+	// sits, so the raw-blob patch below never guesses at an offset.
+	var playerUIDs []GUID
+	if list, e := listPlayers(data); e == nil {
+		for _, p := range list {
+			if g, e := ParseGUID(p.UID); e == nil {
+				playerUIDs = append(playerUIDs, g)
+			}
+		}
+	}
+
 	w := &walker{data: data}
 	w.skipGvasHeader()
 
@@ -341,7 +355,18 @@ func planLevelPatches(data []byte, swap swapper, oldInst, newInst GUID) (patches
 
 	owners := ownerUIDPatches(data, swap)
 	stats.owners = len(owners)
-	return append(patches, owners...), stats, nil
+	patches = append(patches, owners...)
+
+	// Structures record their builder inside raw blobs, which the property
+	// scan above cannot see. Without this the base still belongs to the old
+	// id: storage boxes show an empty owner name and refuse to open.
+	built, offset, err := planMapObjectPatches(data, swap, playerUIDs)
+	if err != nil {
+		return nil, stats, fmt.Errorf("건물 소유권 분석 실패: %w", err)
+	}
+	stats.built = len(built)
+	stats.builtOffset = offset
+	return append(patches, built...), stats, nil
 }
 
 // scanCharacterMap walks CharacterSaveParameterMap (struct keys holding

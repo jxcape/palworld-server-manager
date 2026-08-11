@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/worlds", s.handleWorlds)
 	mux.HandleFunc("/api/worlds/import", s.handleWorldImport)
 	mux.HandleFunc("/api/worlds/fixhost", s.handleWorldFixHost)
+	mux.HandleFunc("/api/worlds/fixbuildings", s.handleFixBuildings)
 
 	sub, _ := fs.Sub(staticFS, "static")
 	mux.Handle("/", http.FileServer(http.FS(sub)))
@@ -281,7 +282,7 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	var installLog, worldLog string
 	if s.job != nil {
-		if s.job.Name == "world-import" || s.job.Name == "host-fix" {
+		if s.job.Name == "world-import" || s.job.Name == "host-fix" || s.job.Name == "fix-buildings" {
 			worldLog = s.job.log.String()
 		} else {
 			installLog = s.job.log.String()
@@ -455,12 +456,102 @@ func (s *Server) handleWorlds(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// When structures are stranded on the old id, offer the world's players
+	// as repair targets: a world imported by an older build has no recorded
+	// Steam account, and picking by character name beats typing a GUID.
+	staleBuildings, worldDir := world.StaleBuildings(gameDir)
+	var roster []sav.PlayerInfo
+	if staleBuildings > 0 {
+		if players, err := sav.ListPlayers(filepath.Join(worldDir, "Level.sav")); err == nil {
+			for _, p := range players {
+				if p.UID != sav.CoopHostID {
+					roster = append(roster, p)
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"active":           active,
 		"worlds":           world.Discover(gameDir),
 		"hostFix":          hf,
 		"hostFixSuggested": suggested,
+		"staleBuildings":   staleBuildings,
+		"buildingOwners":   roster,
 	})
+}
+
+// handleFixBuildings repairs structure ownership in a world whose character
+// was rebound before v0.4.6 (or by another tool): the base still belongs to
+// the co-op host id, so storage boxes show an empty owner and will not open.
+func (s *Server) handleFixBuildings(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		NewGuid string `json:"newGuid"`
+		SteamID string `json:"steamID"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	gameDir := s.steam.GameDir()
+	active := world.ActiveWorld(gameDir)
+	if body.NewGuid == "" {
+		steamID := body.SteamID
+		if steamID == "" {
+			s.mu.Lock()
+			steamID = s.hostSteamID[active]
+			s.mu.Unlock()
+		}
+		g, err := sav.SteamIDToUID(steamID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("이어받을 계정을 알 수 없습니다: %w", err))
+			return
+		}
+		body.NewGuid = g.Hex()
+	}
+	count, worldDir := world.StaleBuildings(gameDir)
+	if count == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("옛 ID로 된 건물이 없습니다 — 복구할 것이 없습니다"))
+		return
+	}
+
+	s.mu.Lock()
+	if s.proc != nil && s.proc.Running() {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, errors.New("서버 실행 중에는 복구할 수 없습니다 — 먼저 정지해 주세요"))
+		return
+	}
+	if s.job != nil && s.job.Running {
+		s.mu.Unlock()
+		writeErr(w, http.StatusConflict, errors.New("a task is already running"))
+		return
+	}
+	j := &job{Name: "fix-buildings", Running: true, log: &safeBuf{}}
+	s.job = j
+	s.mu.Unlock()
+
+	go func() {
+		log := io.MultiWriter(j.log, os.Stdout)
+		err := func() error {
+			backup, err := world.BackupWorld(worldDir, filepath.Join(s.installDir, "backups"))
+			if err != nil {
+				return fmt.Errorf("백업 실패로 중단: %w", err)
+			}
+			fmt.Fprintf(log, "월드 백업 완료: %s\n", backup)
+			_, err = sav.RebindBuildings(worldDir, sav.CoopHostID, body.NewGuid, log)
+			return err
+		}()
+		s.mu.Lock()
+		j.Running = false
+		if err != nil {
+			j.Err = err.Error()
+		}
+		s.mu.Unlock()
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 }
 
 // handleWorldFixHost rebinds the co-op host character of the active world to
