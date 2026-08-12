@@ -42,6 +42,7 @@ type Server struct {
 	job             *job
 	upd             updState
 	bkp             bkpState
+	wd              wdState
 	authUser        string              // HTTP Basic credentials; empty means no auth
 	authPass        string
 	autoStart       bool                // start the game server when the panel starts
@@ -66,8 +67,10 @@ func New(installDir string) *Server {
 		steam:      mgr,
 		settings:   config.Defaults(),
 	}
+	s.wd.Enabled = true // sensible default for an always-on host
 	s.loadPanelConfig()
 	go s.autoUpdateLoop()
+	go s.watchdogLoop()
 	if s.autoStart {
 		go s.startServerIfPossible()
 	}
@@ -113,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/server/stop", s.handleStop)
 	mux.HandleFunc("/api/logs", s.handleLogs)
 	mux.HandleFunc("/api/autostart", s.handleAutoStart)
+	mux.HandleFunc("/api/autorestart", s.handleAutoRestart)
 	mux.HandleFunc("/api/autobackup", s.handleAutoBackup)
 	mux.HandleFunc("/api/autobackup/now", s.handleBackupNow)
 	mux.HandleFunc("/api/autoupdate", s.handleAutoUpdate)
@@ -147,6 +151,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	upd := s.upd
 	bkp := s.bkp
+	wd := s.wd
 	autoStart := s.autoStart
 	port := s.settings.Display("PublicPort")
 	serverName := s.settings.Display("ServerName")
@@ -166,6 +171,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"autoUpdate":  upd,
 		"autoStart":   autoStart,
 		"autoBackup":  bkp,
+		"autoRestart": wd,
 	})
 }
 
@@ -347,6 +353,30 @@ func (s *Server) handleAutoStart(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	s.autoStart = body.Enabled
+	s.mu.Unlock()
+	s.savePanelConfig()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleAutoRestart toggles bringing the game server back after a crash
+// (POST {"enabled":bool}); persisted in panel.json.
+func (s *Server) handleAutoRestart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.mu.Lock()
+	s.wd.Enabled = body.Enabled
+	if body.Enabled { // a fresh opt-in starts from a clean slate
+		s.wd.Restarts, s.wd.LastResult = 0, ""
+	}
 	s.mu.Unlock()
 	s.savePanelConfig()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

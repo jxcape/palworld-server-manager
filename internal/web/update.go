@@ -55,6 +55,10 @@ type panelConfig struct {
 	AutoStart bool `json:"autoStart"`
 	// AutoBackup snapshots the active world every 30 minutes.
 	AutoBackup bool `json:"autoBackup"`
+	// AutoRestart brings the game server back when it dies on its own. A
+	// pointer so an existing panel.json written before this option still
+	// gets the sensible default (on) rather than JSON's zero value.
+	AutoRestart *bool `json:"autoRestart,omitempty"`
 	// ImportedPlayers records, per world id, the player files that came with
 	// the world when it was imported — the co-op friends. The host-fix UI
 	// must never offer those as rebind targets.
@@ -78,6 +82,9 @@ func (s *Server) loadPanelConfig() {
 		s.upd.Enabled = cfg.AutoUpdate
 		s.autoStart = cfg.AutoStart
 		s.bkp.Enabled = cfg.AutoBackup
+		if cfg.AutoRestart != nil {
+			s.wd.Enabled = *cfg.AutoRestart
+		}
 		s.importedPlayers = cfg.ImportedPlayers
 		s.hostSteamID = cfg.HostSteamID
 	}
@@ -91,10 +98,12 @@ func (s *Server) loadPanelConfig() {
 
 func (s *Server) savePanelConfig() {
 	s.mu.Lock()
+	autoRestart := s.wd.Enabled
 	cfg := panelConfig{
 		AutoUpdate:      s.upd.Enabled,
 		AutoStart:       s.autoStart,
 		AutoBackup:      s.bkp.Enabled,
+		AutoRestart:     &autoRestart,
 		ImportedPlayers: s.importedPlayers,
 		HostSteamID:     s.hostSteamID,
 	}

@@ -162,11 +162,19 @@ func (w *walker) skipValue(typ string) {
 // its body (a nested property list for non-atomic structs), returning the
 // struct type name.
 func (w *walker) enterStruct() string {
+	st, _ := w.enterStructAt()
+	return st
+}
+
+// enterStructAt is enterStruct that also reports where the struct's size
+// field lives, which an edit changing a nested value's length must fix up.
+func (w *walker) enterStructAt() (string, int) {
+	sizeOff := w.off
 	w.u64() // size
 	st := w.fstring()
 	w.skip(16)
 	w.optionalGuid()
-	return st
+	return st, sizeOff
 }
 
 // structGuidOff consumes a StructProperty that must be a Guid leaf and

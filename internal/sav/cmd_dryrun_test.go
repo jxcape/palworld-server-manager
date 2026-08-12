@@ -233,6 +233,66 @@ func TestDiffSaves(t *testing.T) {
 	t.Logf("총 %d개 구간이 다릅니다", runs)
 }
 
+// TestWorldOptionBool reads (PALOPT_FILE, PALOPT_NAME) and, when PALOPT_SET
+// is "true"/"false", writes it.
+func TestWorldOptionBool(t *testing.T) {
+	path, name := os.Getenv("PALOPT_FILE"), os.Getenv("PALOPT_NAME")
+	if path == "" || name == "" {
+		t.Skip("set PALOPT_FILE and PALOPT_NAME to run")
+	}
+	cur, err := WorldOptionBool(path, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s = %v", name, cur)
+	switch os.Getenv("PALOPT_SET") {
+	case "true", "false":
+		want := os.Getenv("PALOPT_SET") == "true"
+		changed, err := SetWorldOptionBool(path, name, want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := WorldOptionBool(path, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("set %s -> %v (changed=%v, verified=%v)", name, want, changed, got)
+		if got != want {
+			t.Errorf("after write, %s = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestWorldOptionString reads (PALOPT_FILE, PALOPT_NAME) and writes
+// PALOPT_SETSTR when given.
+func TestWorldOptionString(t *testing.T) {
+	path, name := os.Getenv("PALOPT_FILE"), os.Getenv("PALOPT_NAME")
+	if path == "" || name == "" {
+		t.Skip("set PALOPT_FILE and PALOPT_NAME to run")
+	}
+	cur, err := WorldOptionString(path, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s = %q", name, cur)
+	want, ok := os.LookupEnv("PALOPT_SETSTR")
+	if !ok {
+		return
+	}
+	changed, err := SetWorldOptionString(path, name, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := WorldOptionString(path, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("set %s -> %q (changed=%v, verified=%q)", name, want, changed, got)
+	if got != want {
+		t.Errorf("after write, %s = %q, want %q", name, got, want)
+	}
+}
+
 // TestDumpWorldOption prints the settings a world carries in WorldOption.sav
 // (which overrides PalWorldSettings.ini) — PALOPT_FILE.
 func TestDumpWorldOption(t *testing.T) {

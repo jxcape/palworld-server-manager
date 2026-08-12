@@ -92,8 +92,10 @@
         <button id="btn-start" class="btn btn-go">서버 시작</button>
         <button id="btn-stop" class="btn btn-stop">서버 정지</button>
         <label class="check"><input type="checkbox" id="as-enabled"> 패널 시작 시 서버 자동 시작</label>
+        <label class="check"><input type="checkbox" id="wd-enabled"> 죽으면 자동 재시작</label>
+        <span id="wd-state" class="muted"></span>
       </div>
-      <p class="muted">24시간 서버라면 켜 둘 것 — 패널이 뜰 때(재부팅 포함) 서버도 함께 올라온다.</p>
+      <p class="muted">24시간 서버라면 둘 다 켜 둘 것 — 패널이 뜰 때(재부팅 포함) 서버가 함께 올라오고, 게임이 예기치 않게 죽으면 10초 뒤 되살린다(10분 안에 5번까지, 그 이상이면 멈추고 알린다).</p>
       <div class="row">
         <label class="check"><input type="checkbox" id="ab-enabled"> 자동 백업 (30분마다)</label>
         <button id="btn-backup-now" class="btn">지금 백업</button>

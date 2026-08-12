@@ -68,6 +68,11 @@ function renderStatus(s) {
   const asBox = $("as-enabled");
   if (document.activeElement !== asBox) asBox.checked = !!s.autoStart;
 
+  const wd = s.autoRestart || {};
+  const wdBox = $("wd-enabled");
+  if (document.activeElement !== wdBox) wdBox.checked = !!wd.enabled;
+  $("wd-state").textContent = wd.lastResult || "";
+
   const ab = s.autoBackup || {};
   const abBox = $("ab-enabled");
   if (document.activeElement !== abBox) abBox.checked = !!ab.enabled;
@@ -198,6 +203,19 @@ $("btn-stop").onclick = async () => {
   try { await api("/api/server/stop", { method: "POST" }); }
   catch (e) { alert("정지 실패: " + e.message); }
   refreshStatus();
+};
+
+$("wd-enabled").onchange = async (e) => {
+  try {
+    await api("/api/autorestart", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: e.target.checked }),
+    });
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    alert("자동 재시작 설정 실패: " + err.message);
+  }
 };
 
 $("ab-enabled").onchange = async (e) => {

@@ -19,10 +19,12 @@ type Process struct {
 	args   []string
 	echo   io.Writer
 
-	mu   sync.Mutex
-	cmd  *exec.Cmd
-	log  *ringBuffer
-	done chan struct{}
+	mu          sync.Mutex
+	cmd         *exec.Cmd
+	log         *ringBuffer
+	done        chan struct{}
+	stopWanted  bool // set by Stop, so an exit can be told from a crash
+	everStarted bool
 }
 
 // New returns a supervisor for the given launcher binary and extra args.
@@ -66,6 +68,16 @@ func (p *Process) PID() int {
 // Logs returns the current tail of the server's output.
 func (p *Process) Logs() string { return p.log.String() }
 
+// Crashed reports that the server exited on its own — it was started, is no
+// longer alive, and nobody asked it to stop. The game's engine can die on an
+// unhandled fault, and on an always-on host that otherwise leaves the world
+// offline until someone notices.
+func (p *Process) Crashed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.everStarted && !p.stopWanted && !p.running()
+}
+
 // Start launches the server. It errors if the server is already running.
 func (p *Process) Start() error {
 	p.mu.Lock()
@@ -87,6 +99,8 @@ func (p *Process) Start() error {
 	}
 	attachToJob(cmd.Process) // die with the panel — no zombie servers
 	p.cmd = cmd
+	p.stopWanted = false
+	p.everStarted = true
 	p.done = make(chan struct{})
 	done := p.done
 	go func() {
@@ -103,6 +117,7 @@ func (p *Process) Start() error {
 // autosaving.
 func (p *Process) Stop() error {
 	p.mu.Lock()
+	p.stopWanted = true
 	if !p.running() {
 		p.mu.Unlock()
 		return nil
